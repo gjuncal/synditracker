@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}Início{% endblock %}
+{% block content %}
+  <div class="page-head">
+    <div>
+      <h1>Início</h1>
+      <p>Estado do sistema e o que fazer a seguir.</p>
+    </div>
+  </div>
+
+  <div class="statusbar {{ 'statusbar--erro' if nivel_saude == 'erro' else ('statusbar--atencao' if nivel_saude == 'atencao' else '') }}" style="margin-bottom: var(--space-4)">
+    <span class="tick">{% if nivel_saude == 'ok' %}✓{% elif nivel_saude == 'atencao' %}!{% else %}✕{% endif %}</span>
+    <span class="txt">
+      <b>
+        {%- if nivel_saude == 'ok' -%}Tudo pronto para buscar
+        {%- elif nivel_saude == 'atencao' -%}Falta um passo para buscar
+        {%- else -%}Alguma configuração precisa de atenção{%- endif -%}
+      </b>
+      {% if itens_saude %}{{ itens_saude|join(' · ') }}{% else %}Serviço de leitura conectado · banco de dados íntegro{% endif %}
+    </span>
+  </div>
+  {% if nivel_saude != 'ok' %}
+  <p style="margin: calc(-1 * var(--space-3)) 0 var(--space-4)"><a href="/config">Abrir Configuração →</a></p>
+  {% endif %}
+
+  {% include "partials/_trabalho_card.html" %}
+
+  <h2 style="margin: var(--space-5) 0 var(--space-3)">Acumulado até agora</h2>
+  <div class="card">
+    <div class="funil-prop">
+      {% for l in funil_prop %}
+      <div class="fp-row">
+        <div class="fp-track"><span class="fp-bar {{ 'fp-atencao' if l.atencao else '' }}" style="width: {{ l.pct }}%"></span></div>
+        <div class="fp-label">
+          <b>{{ "{:,}".format(l.valor).replace(',', '.') }}</b>
+          {% if l.atencao and l.valor > 0 %}<a href="/fila">{{ l.rotulo }} →</a>{% else %}{{ l.rotulo }}{% endif %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <h2 style="margin: var(--space-5) 0 var(--space-3)">Últimas execuções</h2>
+  {% if runs %}
+  <div class="card">
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Quando</th><th>O quê</th><th>Status</th><th>Custo</th></tr></thead>
+        <tbody>
+          {% for r in runs %}
+          <tr>
+            <td class="mono">{{ r.iniciado_em[:16] }}</td>
+            <td>{{ r.comando }}</td>
+            <td>
+              {% if r.status == 'concluido' %}<span class="pill pill--ratificado">concluído</span>
+              {% elif r.status == 'rodando' %}<span class="pill pill--rodando">rodando</span>
+              {% elif r.status == 'cancelado' %}<span class="pill pill--proposto">cancelado</span>
+              {% else %}<span class="pill pill--rejeitado">erro</span>{% endif %}
+            </td>
+            <td class="mono">{{ "US$ %.3f"|format(r.custo_usd) if r.custo_usd else "—" }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% else %}
+  <div class="card"><p class="empty-note">Nenhuma execução ainda — clique em "Buscar novidades" acima.</p></div>
+  {% endif %}
+
+  {% if modo_avancado() %}
+  <p style="margin-top: var(--space-4)"><a href="/fontes">Ver saúde detalhada das fontes →</a></p>
+  {% endif %}
+{% endblock %}

@@ -1,0 +1,14 @@
+{% if ok %}
+<div class="okline" style="display:flex; align-items:center; gap: var(--space-2); color: var(--success); font-size: 0.9rem">
+  <span>✓ Conectado — respondeu em {{ "%.1f"|format(latencia_ms / 1000) }} s</span>
+</div>
+<div class="log-linha" style="margin-top: var(--space-2)">
+  Uma verificação real foi feita agora: uma chamada mínima ao serviço, custo abaixo de US$ 0,0001.
+</div>
+{% else %}
+<div class="erro-card">
+  <b>Não conectou</b>
+  <span>{{ mensagem }}</span>
+  {% if detalhe %}<span class="mono" style="font-size: 0.75rem; color: var(--text-faint)">{{ detalhe }}</span>{% endif %}
+</div>
+{% endif %}

@@ -10,10 +10,12 @@ from synditracker.settings import get_settings
 
 def test_carrega_tiers_yaml_real() -> None:
     """Decisão do usuário (2026-08-06): nenhum provider Anthropic é usado neste
-    projeto — todos os 5 tiers rodam em deepseek, sem fallback."""
+    projeto — todos os tiers rodam em deepseek, sem fallback. Tier 6 (teste_conexao)
+    entrou com o assistente de primeira execução da UI web — não faz parte da cascata
+    de coleta/codificação, só confirma que uma chave colada funciona."""
     settings = get_settings()
     config = load_tiers(settings.tiers_path)
-    assert set(config.tiers) == {1, 2, 3, 4, 5}
+    assert set(config.tiers) == {1, 2, 3, 4, 5, 6}
 
     for numero, tier in config.tiers.items():
         assert tier.provider == "deepseek", f"tier {numero} não é deepseek: {tier.provider}"
@@ -37,6 +39,10 @@ def test_carrega_tiers_yaml_real() -> None:
     tier5 = resolver_tier(config, 5)
     assert tier5.tarefa == "codificacao_pra_camada_c"
     assert tier5.prompt == "camada_c.jinja"
+
+    tier6 = resolver_tier(config, 6)
+    assert tier6.tarefa == "teste_conexao"
+    assert tier6.prompt == "teste_conexao.jinja"
 
 
 def test_resolver_tier_inexistente_levanta_erro() -> None:

@@ -1,0 +1,15 @@
+{% if r.ok %}
+<div class="okline" style="display:flex; align-items:center; gap: var(--space-2); color: var(--success); font-size: 0.9rem">
+  <span>✓ {{ r.mensagem }}</span>
+</div>
+{% if r.titulos %}
+<ul style="margin: var(--space-2) 0 0; padding-left: 1.2em; font-size: 0.86rem; color: var(--text-muted)">
+  {% for t in r.titulos %}<li>{{ t }}</li>{% endfor %}
+</ul>
+{% endif %}
+{% else %}
+<div class="erro-card">
+  <b>Não deu para confirmar</b>
+  <span>{{ r.mensagem }}</span>
+</div>
+{% endif %}

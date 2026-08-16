@@ -33,6 +33,43 @@ Todas as chamadas de LLM (Tiers 1, 2, B, C) rodam em `deepseek-v4-flash` — nen
 provider Anthropic é usado neste projeto (custo em execução considerado alto demais
 para o volume do pipeline).
 
+### Os tiers, em detalhe
+
+"Tier" aparece em **dois lugares diferentes** do projeto, com dois significados
+diferentes — misturar os dois é o jeito mais fácil de se confundir lendo o código.
+
+**Tiers de coleta** (`sources.yaml`, campo `tier:` de cada fonte; comando
+`synditracker ingest --tier N`) — **como** o documento chega:
+
+| Tier | Mecanismo | Biblioteca | Exemplo cadastrado |
+|---|---|---|---|
+| 1 | RSS/Atom — lê o feed que a fonte já publica | `feedparser` | UNI Global, ITF, LabourStart (en/pt) |
+| 2 | Sitemap/listagem HTML — segue links de uma página de listagem (profundidade 1, exige `filtro_url`) | `lxml` + trafilatura | mecanismo pronto, nenhuma fonte usa hoje |
+| 3 | Adaptador por site — código específico para a API/estrutura daquele site | sob medida | IndustriALL via `/wp-json/wp/v2/article` |
+
+**Tiers de processamento** (`config/sindical/tiers.yaml`; comando
+`synditracker process --stage X`) — a cascata de custo crescente que decide **o que**
+fazer com o documento depois que ele já está coletado. Note que o número do
+`tiers.yaml` nem sempre bate com o nome do `--stage` — Camada B e C são os tiers 3 e 5,
+mas rodam via `--stage pra_b`/`pra_c`, não `--stage tier3`/`tier5`:
+
+| Tier (`tiers.yaml`) | `process --stage` | O que faz | Custo | Camada PRA |
+|---|---|---|---|---|
+| 0 | `tier0` | Filtro gazetteer + regex — descarta ~85% sem gastar nada | grátis, sem LLM | — |
+| 1 | `tier1` | Triagem: "isto é ação sindical concreta?" | LLM barato | — |
+| 2 | `tier2` | Extração: evento estruturado + spans de evidência + resolução de entidade | LLM | Camada A |
+| — | `campaign` | Agrupa eventos em campanha (≥2 países, mesmo alvo, mesma janela) | grátis, sem LLM — Python puro | — |
+| 3 | `pra_b` | Propõe o recurso de poder mobilizado/construído/convertido, por evento | LLM | Camada B |
+| 4 | *(nenhum ainda)* | Sorter — classifica documento de descoberta pela taxonomia global do codebook | LLM | — |
+| 5 | `pra_c` | Propõe as capacidades de coordenação da campanha (articulação, intermediação...) | LLM | Camada C |
+| 6 | *(não é estágio)* | Teste de conexão do assistente web — só confirma que a chave colada funciona | LLM, chamada mínima | — |
+
+Camadas B e C **sempre têm humano na alça**: o pipeline só propõe
+(`codificador_id='pipeline:...'`); ratificar, rejeitar ou corrigir é sempre uma ação
+humana na UI de revisão (`/fila`, `/eventos/<id>`, `/campanhas/<id>`) — nunca
+automático. O tier 4 (Sorter) está implementado e testado, mas ainda não tem um
+`process --stage` que o chame contra documentos reais — ver "Limitações conhecidas".
+
 ### Coleta e descoberta
 
 Duas vias bem diferentes populam `documento`: coleta de **rotina** (fontes que você já
@@ -79,10 +116,16 @@ nome nu (uma consulta ingênua por "Amazon" devolveu matéria sobre o estado do 
 + Tier 0-D, cascata de LLM (triagem, extração, Camadas B/C), resolução de entidades +
 clusterização, vínculo de campanha com alvo polimórfico (empresa/setor/estado),
 varredura de descoberta global, UI de revisão + confiabilidade, painel de análise).
-**344 testes, `ruff`/`mypy --strict` limpos.** Deliberadamente ainda fora do escopo:
-M2.8 (memória de recorrência — bandit, reputação de fonte — gateada até existirem ~4
-execuções reais de `sweep`), M8 (export/empacotamento) e M9.2/M9.3 (telas PRA e
-cobertura setorial do painel).
+Por cima disso, uma camada de UI sem terminal: launcher (`SyndiTracker.bat`/`.command`),
+assistente de primeira execução, motor de trabalhos com progresso ao vivo e
+cancelamento, painel Início, orçamento mensal e modo avançado — ver "Instalação" e
+"Como usar" acima. **377 testes, `ruff`/`mypy --strict` limpos.** Deliberadamente ainda
+fora do escopo: M2.8 (memória de recorrência — bandit, reputação de fonte — gateada até
+existirem ~4 execuções reais de `sweep`), M8 (export/empacotamento), M9.2/M9.3 (telas
+PRA e cobertura setorial do painel), editor de vocabulário do gazetteer pela web (risco
+de corromper YAML comentado à mão — fontes adicionadas pela web ficam só no banco,
+nunca em `sources.yaml`) e agendamento automático de busca (o teto de orçamento e a
+estimativa prévia de custo estão implementados; agendar via cron/Task Scheduler não).
 
 Validado ao vivo nesta sessão, não só em teste mockado: adaptador IndustriALL contra o
 endpoint JSON real (`/wp-json/wp/v2/article`, achado por enumeração de rotas — o
@@ -125,7 +168,44 @@ fechada — `codebook.yaml` v0.1.0 e `gold/eventos/*.json` (30 eventos) existem,
 foram levantados por IA via busca web, ainda sem revisão humana linha a linha. Ver
 `gold/README.md`.
 
-## Instalação (desenvolvimento)
+## Instalação
+
+Duas formas de instalar — escolha uma. As duas terminam no mesmo lugar: um SyndiTracker
+funcionando neste computador, com banco de dados próprio em `data/` (nunca versionado).
+
+### Sem terminal (recomendado para quem não programa)
+
+**Pré-requisitos:** [Python 3.12 ou mais novo](https://www.python.org/downloads/)
+instalado — no instalador do Windows, marque a opção **"Add python.exe to PATH"**, senão
+o launcher não encontra o Python. Conexão com a internet (só na primeira vez, para
+instalar as dependências). Uma conta em [platform.deepseek.com](https://platform.deepseek.com)
+para gerar a chave do serviço de leitura — o assistente pede isso no segundo passo, não
+antes.
+
+1. Baixe ou clone este repositório inteiro (o botão verde "Code" no GitHub, ou
+   `git clone`).
+2. Dê duplo clique em **`SyndiTracker.bat`** (Windows) ou **`SyndiTracker.command`**
+   (macOS/Linux — funcional, mas ainda não testado numa máquina real; se o Finder recusar
+   abrir por vir de "desenvolvedor não identificado", clique com o botão direito → Abrir,
+   uma vez só).
+3. Na primeira vez, o launcher cria um ambiente Python isolado (`.venv/`) e instala as
+   dependências — leva alguns minutos, só acontece uma vez. Da segunda execução em
+   diante, abre em segundos.
+4. O navegador abre sozinho no **assistente de primeira execução**: onde os dados ficam,
+   colar a chave (com um botão "Testar conexão" que faz uma chamada real e mostra a
+   latência, não um "ok" genérico), e a preparação final (banco de dados + download do
+   modelo local de leitura de textos, ~1 min só na primeira vez).
+5. Dali em diante abre direto na tela **Início** — um botão só, "Buscar novidades",
+   encadeia coleta e processamento na ordem certa, com progresso ao vivo, custo
+   acumulado em dólares e cancelamento seguro (o que já processou fica salvo). Orçamento
+   mensal, a chave e o modo avançado ficam em **Configuração**; o glossário do método e o
+   que fazer quando algo trava ficam em **Ajuda**.
+
+Para atualizar depois de um `git pull` que mude dependências (`pyproject.toml`), apague
+a pasta `.venv/` e rode o launcher de novo — ele reinstala do zero. O launcher só
+reinstala sozinho quando `.venv/` não existe; não faz upgrade incremental.
+
+### Terminal / desenvolvimento
 
 Requer Python ≥ 3.12.
 
@@ -133,14 +213,35 @@ Requer Python ≥ 3.12.
 python -m venv .venv
 .venv/Scripts/activate   # Windows; em POSIX: source .venv/bin/activate
 pip install -e ".[dev]"
-```
-
-## Uso
-
-```bash
 cp .env.example .env      # preencha SYNDITRACKER_DEEPSEEK_API_KEY (única chave usada no projeto)
 synditracker init         # cria o banco, aplica migrações, carrega fontes + gazetteer
 synditracker doctor       # diagnóstico: banco, config, chaves de API
+```
+
+```bash
+ruff check .
+mypy src
+pytest
+```
+
+## Como usar
+
+### Pela web (sem terminal)
+
+`synditracker start` (ou o launcher — ver "Instalação" acima) abre a UI inteira no
+navegador: Início, Revisar, Resultados, Fontes, Configuração, Ajuda. Todo comando de
+terminal abaixo tem equivalente lá — o botão "Buscar novidades" da tela Início é a
+cadeia `ingest 1→2→3` + `process --stage tier0→tier1→tier2→campaign→pra_b→pra_c` inteira,
+na ordem certa, automaticamente. A CLI e a web chamam exatamente o mesmo código
+(`src/synditracker/jobs/stages.py`) — não são duas implementações.
+
+A varredura de descoberta (`sweep`) fica **fora** do botão único de propósito — ver
+"Limitações conhecidas" abaixo.
+
+### Por comando (terminal)
+
+```bash
+synditracker start        # equivalente a init (se preciso) + review, com navegador — ver "Pela web"
 
 # coleta de rotina
 synditracker ingest --tier 1        # RSS
@@ -160,19 +261,11 @@ synditracker process --stage campaign  # agrupa eventos em campanha proposta (�
 synditracker process --stage pra_b     # Camada B (recurso de poder) proposta por LLM
 synditracker process --stage pra_c     # Camada C (capacidades) proposta por LLM
 
-synditracker review       # UI de revisão local — humano ratifica tudo que o LLM propôs
+synditracker review       # só a UI web, sem abrir navegador sozinho nem checar 1ª execução
 ```
 
 `export` ainda existe na CLI como stub — empacotamento/exportação de dados (M8) não
 está implementado ainda.
-
-## Desenvolvimento
-
-```bash
-ruff check .
-mypy src
-pytest
-```
 
 ## Estrutura de configuração
 

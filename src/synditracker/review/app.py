@@ -9,14 +9,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import FastAPI, Request
-from fastapi.responses import RedirectResponse
+from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from synditracker.coding.codebook import load_codebook
 from synditracker.db import repo
 from synditracker.db.connection import connect
+from synditracker.jobs.runner import JobManager
+from synditracker.review import uiconfig
 from synditracker.settings import Settings
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
@@ -37,6 +38,22 @@ def create_app(settings: Settings, *, codificador_id: str, codificador_rotulo: s
     templates.env.globals["codificador_id"] = codificador_id
     templates.env.globals["codificador_rotulo"] = codificador_rotulo
 
+    def _contagem_revisao() -> int:
+        c = connect(settings.resolved_db_path)
+        try:
+            return repo.contagem_fila(c)
+        finally:
+            c.close()
+
+    def _modo_avancado() -> bool:
+        return uiconfig.carregar(settings.ui_config_path).modo_avancado
+
+    # Funções, não valores — a barra lateral aparece em toda página, então cada uma
+    # precisa ler o estado atual (banco / ui_config.json) a cada render, não o que
+    # valia quando o app subiu.
+    templates.env.globals["contagem_revisao"] = _contagem_revisao
+    templates.env.globals["modo_avancado"] = _modo_avancado
+
     rotulo_a = {item.id: item.rotulo_pt for item in codebook.camada_a}
     rotulo_b = {r.id: r.rotulo_pt for r in codebook.camada_b.recursos}
     rotulo_c = {c.id: c.rotulo_pt for c in codebook.camada_c.capacidades}
@@ -52,24 +69,40 @@ def create_app(settings: Settings, *, codificador_id: str, codificador_rotulo: s
         (recurso, sub), sub
     )
 
-    app = FastAPI(title="SyndiTracker — Revisão")
+    app = FastAPI(title="SyndiTracker")
     app.state.settings = settings
     app.state.codebook = codebook
     app.state.codificador_id = codificador_id
     app.state.templates = templates
+    app.state.jobs = JobManager()
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
-    from synditracker.review.routes import campanhas, concordancia, eventos, fila, fontes, painel
+    from synditracker.review.routes import (
+        ajuda,
+        campanhas,
+        comecar,
+        concordancia,
+        eventos,
+        fila,
+        fontes,
+        inicio,
+        painel,
+        trabalho,
+    )
+    from synditracker.review.routes import (
+        config as config_route,
+    )
 
+    app.include_router(inicio.router)
     app.include_router(fila.router)
     app.include_router(eventos.router)
     app.include_router(campanhas.router)
     app.include_router(concordancia.router)
     app.include_router(fontes.router)
     app.include_router(painel.router)
-
-    @app.get("/", include_in_schema=False)
-    def raiz(request: Request) -> RedirectResponse:
-        return RedirectResponse(url="/fila")
+    app.include_router(trabalho.router)
+    app.include_router(comecar.router)
+    app.include_router(config_route.router)
+    app.include_router(ajuda.router)
 
     return app

@@ -47,4 +47,47 @@
       </table>
     </div>
   </div>
+
+  <h2 style="margin: var(--space-5) 0 var(--space-3)">Adicionar fonte</h2>
+  <div class="card">
+    <p style="margin-bottom: var(--space-3)">
+      Só para feeds RSS/Atom (o formato mais comum). Testa antes de gravar — sites com
+      adaptador próprio (listagem HTML, JSON de site) continuam entrando por
+      <code>config/sindical/sources.yaml</code>.
+    </p>
+    <form method="post" action="/fontes/adicionar">
+      <div class="field-row">
+        <div class="field">
+          <label for="fonte-url">URL do feed</label>
+          <input type="text" id="fonte-url" name="url" placeholder="https://exemplo.org/feed/" required />
+        </div>
+        <button type="button" class="btn" hx-post="/fontes/testar" hx-include="#fonte-url" hx-target="#resultado-teste-fonte" hx-swap="innerHTML">
+          Testar esta fonte
+        </button>
+      </div>
+      <div id="resultado-teste-fonte" style="margin-bottom: var(--space-3)"></div>
+      <div class="field-row">
+        <div class="field">
+          <label for="fonte-slug">Identificador curto</label>
+          <input type="text" id="fonte-slug" name="slug" placeholder="ex.: uni-europa" required />
+        </div>
+        <div class="field">
+          <label for="fonte-publisher">Nome do publicador</label>
+          <input type="text" id="fonte-publisher" name="publisher" placeholder="ex.: UNI Europa" required />
+        </div>
+        <div class="field">
+          <label for="fonte-idioma">Idioma</label>
+          <select id="fonte-idioma" name="idioma">
+            <option value="en">Inglês</option>
+            <option value="pt">Português</option>
+            <option value="es">Espanhol</option>
+            <option value="fr">Francês</option>
+            <option value="de">Alemão</option>
+            <option value="und">Outro / não sei</option>
+          </select>
+        </div>
+      </div>
+      <button type="submit" class="btn btn-primary">Adicionar fonte</button>
+    </form>
+  </div>
 {% endblock %}

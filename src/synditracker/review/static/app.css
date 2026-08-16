@@ -1,23 +1,41 @@
-/* SyndiTracker — UI de revisão (M7). Sem build step: CSS servido como está.
-   Paleta "caderno de campo": papel frio, tinta de carimbo teal, sem gradientes. */
+/* SyndiTracker — UI local. Sem build step: CSS servido como está.
+   Paleta "prensa de duas cores": tinta preta e tinta vermelha sobre papel de jornal —
+   claro é o positivo (tinta sobre papel), escuro é o negativo (tinta sobre preto),
+   mesmos dois pigmentos invertidos. Vermelho é accent E cor de erro ao mesmo tempo,
+   de propósito: numa prensa de duas cores não existe uma terceira tinta reservada só
+   para o alarme (--danger é um alias de --accent, não um hex separado). Nomes de
+   token preservados do app.css anterior (paleta teal) — só os VALORES mudaram — para
+   não obrigar a tocar em toda template que já referencia var(--accent)/var(--text)/etc. */
 
 :root {
-  --bg: #eef0ee;
-  --surface: #ffffff;
-  --surface-2: #f3f5f3;
-  --text: #1b2422;
-  --text-muted: #5c6a66;
-  --border: #d7dcd9;
-  --accent: #2f6e64;
-  --accent-soft: #e1eeea;
-  --accent-contrast: #ffffff;
-  --warn: #a4681f;
-  --warn-soft: #f5e9d7;
-  --danger: #a23b3b;
-  --danger-soft: #f6e2e0;
-  --success: #3f7d55;
-  --success-soft: #e2efe4;
-  --shadow: 0 1px 2px rgba(20, 30, 27, 0.06);
+  --bg: #e8e5df;
+  --surface: #f5f3ef;
+  --surface-2: #dcd7cf;
+  --text: #16120f;
+  --text-muted: #56504a;
+  --text-faint: #877f76;
+  --border: #c6bfb5;
+  --border-strong: #a49a8e;
+
+  --accent: #a5123f;
+  --accent-hi: #d8506f;
+  --accent-soft: #f7dde3;
+  --accent-contrast: #fdf8f5;
+  --accent-deep: #6d0a2a;
+
+  --warn: #8a5a12;
+  --warn-soft: #f0e4cd;
+  --running: var(--warn);
+  --running-soft: var(--warn-soft);
+
+  --danger: var(--accent);
+  --danger-soft: var(--accent-soft);
+
+  --success: #4a6b45;
+  --success-soft: #e0e8dc;
+
+  --shadow: 0 1px 2px rgba(22, 18, 15, 0.08);
+  --shadow-lift: 0 2px 12px rgba(22, 18, 15, 0.12);
 
   --font-display: Georgia, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", serif;
   --font-body: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -29,63 +47,82 @@
   --space-4: 16px;
   --space-5: 24px;
   --space-6: 32px;
-  --radius: 5px;
+  --radius: 4px;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #111615;
-    --surface: #171d1c;
-    --surface-2: #1c2422;
-    --text: #e6ebe8;
-    --text-muted: #93a19c;
-    --border: #2a3432;
-    --accent: #74c6b4;
-    --accent-soft: #1b3531;
-    --accent-contrast: #08201c;
-    --warn: #dba15a;
-    --warn-soft: #3a2c17;
-    --danger: #e08585;
-    --danger-soft: #3a1f1f;
-    --success: #79c496;
-    --success-soft: #1c3324;
+  :root:not([data-theme="light"]) {
+    --bg: #100d0c;
+    --surface: #191412;
+    --surface-2: #241d19;
+    --text: #ece7e0;
+    --text-muted: #a1988f;
+    --text-faint: #746b63;
+    --border: #302825;
+    --border-strong: #4a403a;
+
+    --accent: #e5506a;
+    --accent-hi: #f58ba4;
+    --accent-soft: #3b1119;
+    --accent-contrast: #1c060b;
+    --accent-deep: #b02a4e;
+
+    --warn: #d9a04a;
+    --warn-soft: #372a13;
+
+    --success: #8fb384;
+    --success-soft: #1e2a1c;
+
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --shadow-lift: 0 2px 12px rgba(0, 0, 0, 0.45);
   }
 }
 :root[data-theme="dark"] {
-  --bg: #111615;
-  --surface: #171d1c;
-  --surface-2: #1c2422;
-  --text: #e6ebe8;
-  --text-muted: #93a19c;
-  --border: #2a3432;
-  --accent: #74c6b4;
-  --accent-soft: #1b3531;
-  --accent-contrast: #08201c;
-  --warn: #dba15a;
-  --warn-soft: #3a2c17;
-  --danger: #e08585;
-  --danger-soft: #3a1f1f;
-  --success: #79c496;
-  --success-soft: #1c3324;
+  --bg: #100d0c;
+  --surface: #191412;
+  --surface-2: #241d19;
+  --text: #ece7e0;
+  --text-muted: #a1988f;
+  --text-faint: #746b63;
+  --border: #302825;
+  --border-strong: #4a403a;
+
+  --accent: #e5506a;
+  --accent-hi: #f58ba4;
+  --accent-soft: #3b1119;
+  --accent-contrast: #1c060b;
+  --accent-deep: #b02a4e;
+
+  --warn: #d9a04a;
+  --warn-soft: #372a13;
+
+  --success: #8fb384;
+  --success-soft: #1e2a1c;
+
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-lift: 0 2px 12px rgba(0, 0, 0, 0.45);
 }
 :root[data-theme="light"] {
-  --bg: #eef0ee;
-  --surface: #ffffff;
-  --surface-2: #f3f5f3;
-  --text: #1b2422;
-  --text-muted: #5c6a66;
-  --border: #d7dcd9;
-  --accent: #2f6e64;
-  --accent-soft: #e1eeea;
-  --accent-contrast: #ffffff;
-  --warn: #a4681f;
-  --warn-soft: #f5e9d7;
-  --danger: #a23b3b;
-  --danger-soft: #f6e2e0;
-  --success: #3f7d55;
-  --success-soft: #e2efe4;
+  --bg: #e8e5df;
+  --surface: #f5f3ef;
+  --surface-2: #dcd7cf;
+  --text: #16120f;
+  --text-muted: #56504a;
+  --text-faint: #877f76;
+  --border: #c6bfb5;
+  --border-strong: #a49a8e;
+
+  --accent: #a5123f;
+  --accent-hi: #d8506f;
+  --accent-soft: #f7dde3;
+  --accent-contrast: #fdf8f5;
+  --accent-deep: #6d0a2a;
+
+  --warn: #8a5a12;
+  --warn-soft: #f0e4cd;
+
+  --success: #4a6b45;
+  --success-soft: #e0e8dc;
 }
 
 * { box-sizing: border-box; }
@@ -105,6 +142,8 @@ h3 { font-size: 1.02rem; }
 a { color: var(--accent); }
 p { margin: 0 0 var(--space-3); max-width: 68ch; }
 .mono, .num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.text-muted { color: var(--text-muted); }
+.text-faint { color: var(--text-faint); }
 
 .shell { display: grid; grid-template-columns: 220px 1fr; min-height: 100vh; }
 @media (max-width: 760px) { .shell { grid-template-columns: 1fr; } }
@@ -117,8 +156,10 @@ p { margin: 0 0 var(--space-3); max-width: 68ch; }
   flex-direction: column;
   gap: var(--space-5);
 }
-.brand { font-family: var(--font-display); font-size: 1.05rem; line-height: 1.3; }
-.brand small { display: block; font-family: var(--font-body); font-size: 0.72rem; color: var(--text-muted); letter-spacing: 0.04em; text-transform: uppercase; margin-top: 2px; }
+.brand { display: flex; align-items: center; gap: var(--space-2); }
+.brand .mark { width: 28px; height: 28px; flex: none; color: var(--accent); }
+.brand .wordmark { font-family: var(--font-display); font-size: 1.05rem; line-height: 1.3; }
+.brand .wordmark small { display: block; font-family: var(--font-body); font-size: 0.72rem; color: var(--text-muted); letter-spacing: 0.04em; text-transform: uppercase; margin-top: 2px; }
 
 .nav { display: flex; flex-direction: column; gap: var(--space-1); }
 .nav a {
@@ -128,9 +169,23 @@ p { margin: 0 0 var(--space-3); max-width: 68ch; }
   border-radius: var(--radius);
   font-size: 0.92rem;
   border-left: 2px solid transparent;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
 }
 .nav a:hover { background: var(--surface-2); }
 .nav a.active { background: var(--accent-soft); border-left-color: var(--accent); color: var(--accent); font-weight: 600; }
+.nav .nav-count {
+  font-family: var(--font-mono); font-size: 0.72rem; font-weight: 700;
+  color: var(--running); background: var(--running-soft);
+  border-radius: 99px; padding: 0 6px; line-height: 1.5;
+}
+.nav-group { display: flex; flex-direction: column; gap: var(--space-1); }
+.nav-group + .nav-group { margin-top: var(--space-2); padding-top: var(--space-2); border-top: 1px solid var(--border); }
+.nav-caption { font-size: 0.68rem; color: var(--text-faint); text-transform: uppercase; letter-spacing: 0.06em; padding: 0 var(--space-3); }
+.nav-caption.link { display: block; text-decoration: none; }
+.nav-caption.link:hover { color: var(--accent); }
 
 .codificador-badge {
   margin-top: auto;
@@ -142,6 +197,7 @@ p { margin: 0 0 var(--space-3); max-width: 68ch; }
 .codificador-badge strong { display: block; color: var(--text); font-family: var(--font-mono); font-size: 0.82rem; }
 
 main { padding: var(--space-6) var(--space-6) var(--space-6); max-width: 1080px; }
+main.wide { max-width: 1240px; }
 .page-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-4); margin-bottom: var(--space-5); flex-wrap: wrap; }
 .page-head p { color: var(--text-muted); margin: var(--space-1) 0 0; }
 
@@ -170,6 +226,8 @@ main { padding: var(--space-6) var(--space-6) var(--space-6); max-width: 1080px;
 .queue-row .prioridade { text-align: right; font-size: 0.8rem; color: var(--text-muted); }
 .queue-row .prioridade .num { display: block; font-size: 1.1rem; color: var(--text); }
 
+/* Pílulas de estado — a forma do marcador carrega o significado, não só a cor
+   (vermelho é accent E erro nesta paleta, então cor sozinha ambíguaria os dois). */
 .pill {
   display: inline-flex;
   align-items: center;
@@ -181,12 +239,18 @@ main { padding: var(--space-6) var(--space-6) var(--space-6); max-width: 1080px;
   letter-spacing: 0.02em;
   white-space: nowrap;
 }
-.pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
 .pill--proposto { background: var(--warn-soft); color: var(--warn); }
+.pill--proposto::before { background: none; box-shadow: inset 0 0 0 1.4px currentColor; }
 .pill--ratificado { background: var(--success-soft); color: var(--success); }
 .pill--rejeitado { background: var(--danger-soft); color: var(--danger); }
+.pill--rejeitado::before { content: "✕"; width: auto; height: auto; border-radius: 0; background: none; font-size: 8px; line-height: 1; }
 .pill--llm { background: var(--surface-2); color: var(--text-muted); }
 .pill--humano { background: var(--accent-soft); color: var(--accent); }
+.pill--rodando { background: var(--running-soft); color: var(--running); }
+.pill--rodando::before { animation: pulso 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .pill--rodando::before { animation: none; } }
+@keyframes pulso { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 
 .badge-count { font-family: var(--font-mono); font-size: 0.78rem; color: var(--text-muted); background: var(--surface-2); border-radius: 99px; padding: 1px 8px; }
 
@@ -205,6 +269,18 @@ tbody tr:hover { background: var(--surface-2); }
 .funnel-step .n { font-family: var(--font-mono); font-size: 1.4rem; display: block; font-variant-numeric: tabular-nums; }
 .funnel-step .label { font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.03em; }
 
+/* Funil proporcional — tela Início. Diferente de .funnel/.funnel-step (cartões de
+   tamanho igual, usados em /fila, /fontes, /painel): aqui a LARGURA da barra é o
+   dado — é o que faz a queda de milhares para dezenas ser visível antes de lida. */
+.funil-prop { display: flex; flex-direction: column; gap: var(--space-2); }
+.fp-row { display: flex; flex-direction: column; gap: 3px; }
+.fp-track { height: 20px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+.fp-bar { display: block; height: 100%; background: var(--accent); border-radius: 3px; min-width: 2px; }
+.fp-bar.fp-atencao { background: var(--warn); }
+.fp-label { font-size: 0.8rem; color: var(--text-muted); display: flex; align-items: baseline; gap: 5px; }
+.fp-label b { color: var(--text); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.fp-label a { text-decoration: none; font-weight: 600; }
+
 .doc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--space-4); }
 .doc-card h3 { font-size: 0.92rem; margin-bottom: var(--space-2); }
 .doc-card .fonte { font-size: 0.78rem; color: var(--text-muted); margin-bottom: var(--space-2); }
@@ -220,8 +296,9 @@ tbody tr:hover { background: var(--surface-2); }
 form.inline { display: inline; }
 .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: var(--space-3); }
 .field label { font-size: 0.78rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.03em; }
+.field .ajuda { font-size: 0.8rem; color: var(--text-muted); text-transform: none; letter-spacing: normal; font-weight: 400; }
 .field-row { display: flex; gap: var(--space-3); flex-wrap: wrap; align-items: flex-end; }
-select, input[type="text"], input[type="number"] {
+select, input[type="text"], input[type="number"], input[type="password"], input[type="url"] {
   font: inherit;
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border);
@@ -252,8 +329,12 @@ button, .btn {
   gap: 6px;
 }
 button:hover, .btn:hover { background: var(--surface-2); }
+button:disabled, .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+button:disabled:hover, .btn:disabled:hover { background: var(--surface); }
 .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
 .btn-primary:hover { filter: brightness(1.08); background: var(--accent); }
+.btn-primary:active { background: var(--accent-deep); border-color: var(--accent-deep); }
+.btn-xl { font-size: 1rem; padding: var(--space-3) var(--space-5); border-radius: 5px; }
 .btn-danger { color: var(--danger); border-color: var(--danger); background: var(--danger-soft); }
 .btn-danger:hover { background: var(--danger-soft); filter: brightness(0.97); }
 .btn-ghost { border-color: transparent; background: transparent; color: var(--text-muted); padding: var(--space-1) var(--space-2); font-size: 0.78rem; }
@@ -281,6 +362,7 @@ button:hover, .btn:hover { background: var(--surface-2); }
 
 .htmx-indicator { opacity: 0; transition: opacity 120ms ease; }
 .htmx-request .htmx-indicator, .htmx-request.htmx-indicator { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .htmx-indicator { transition: none; } }
 
 .evento-grid { display: grid; grid-template-columns: 1fr 340px; gap: var(--space-5); align-items: start; }
 @media (max-width: 900px) { .evento-grid { grid-template-columns: 1fr; } }
@@ -305,3 +387,72 @@ button:hover, .btn:hover { background: var(--surface-2); }
 .chart-card svg { display: block; width: 100%; height: auto; }
 .painel-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-5); }
 @media (max-width: 900px) { .painel-grid { grid-template-columns: 1fr; } }
+
+/* ── Semáforo de estado — tela Início, substitui a tabela de terminal do `doctor` ── */
+.statusbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  border-left: 3px solid var(--success);
+}
+.statusbar.statusbar--atencao { border-left-color: var(--warn); }
+.statusbar.statusbar--erro { border-left-color: var(--danger); }
+.statusbar .tick { font-size: 1.1rem; line-height: 1; color: var(--success); flex: none; }
+.statusbar--atencao .tick { color: var(--warn); }
+.statusbar--erro .tick { color: var(--danger); }
+.statusbar .txt { font-size: 0.86rem; color: var(--text-muted); }
+.statusbar .txt b { display: block; font-size: 0.95rem; color: var(--text); font-family: var(--font-display); font-weight: 600; }
+.statusbar-detalhe { display: flex; flex-direction: column; gap: var(--space-1); margin-top: var(--space-3); }
+.statusbar-detalhe .item { display: flex; justify-content: space-between; gap: var(--space-3); font-size: 0.82rem; padding: var(--space-1) 0; border-bottom: 1px solid var(--border); }
+.statusbar-detalhe .item:last-child { border-bottom: none; }
+
+/* ── Ação primária + custo — tela Início ── */
+.cta-principal { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; }
+.cta-custo { font-size: 0.82rem; color: var(--text-muted); font-family: var(--font-mono); }
+
+/* ── Progresso de um trabalho em andamento (HTMX, atualizado a cada segundo) ── */
+.trabalho-card { display: flex; flex-direction: column; gap: var(--space-4); }
+.trabalho-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+.progress-track { height: 8px; border-radius: 99px; background: var(--surface-2); overflow: hidden; border: 1px solid var(--border); }
+.progress-fill { display: block; height: 100%; background: var(--running); transition: width 300ms ease; }
+@media (prefers-reduced-motion: reduce) { .progress-fill { transition: none; } }
+.etapa-lista { display: flex; flex-direction: column; gap: var(--space-1); font-size: 0.85rem; }
+.etapa-row { display: grid; grid-template-columns: 1.2rem 1fr auto; gap: var(--space-2); align-items: baseline; padding: 2px 0; }
+.etapa-row .ic { font-family: var(--font-mono); font-size: 0.8rem; text-align: center; }
+.etapa-row.concluida .ic { color: var(--success); }
+.etapa-row.rodando { font-weight: 600; }
+.etapa-row.rodando .ic { color: var(--running); }
+.etapa-row.pendente { color: var(--text-faint); }
+.etapa-row.erro .ic { color: var(--danger); }
+.etapa-row .qtd { font-family: var(--font-mono); font-size: 0.78rem; color: var(--text-muted); }
+.log-linha {
+  font-family: var(--font-mono); font-size: 0.76rem; color: var(--text-muted);
+  background: var(--surface-2); border-radius: var(--radius); padding: var(--space-2) var(--space-3);
+}
+.aviso-card {
+  border-left: 3px solid var(--warn); background: var(--warn-soft);
+  border-radius: 0 var(--radius) var(--radius) 0; padding: var(--space-3) var(--space-4);
+  font-size: 0.85rem; display: flex; flex-direction: column; gap: var(--space-1);
+}
+.aviso-card b { color: var(--warn); }
+.erro-card {
+  border-left: 3px solid var(--danger); background: var(--danger-soft);
+  border-radius: 0 var(--radius) var(--radius) 0; padding: var(--space-3) var(--space-4);
+  font-size: 0.85rem; display: flex; flex-direction: column; gap: var(--space-2);
+}
+.erro-card b { color: var(--danger); }
+
+/* ── Assistente de primeira execução (/comecar) ── */
+.wizard { max-width: 34rem; display: flex; flex-direction: column; gap: var(--space-4); }
+.wizard-steps { display: flex; gap: var(--space-2); align-items: center; font-family: var(--font-mono); font-size: 0.7rem; color: var(--text-faint); }
+.wizard-steps i { width: 26px; height: 3px; border-radius: 99px; background: var(--border-strong); display: block; }
+.wizard-steps i.feita { background: var(--accent); }
+.wizard-steps i.atual { background: var(--accent); opacity: 0.5; }
+.wizard-nav { display: flex; gap: var(--space-3); margin-top: var(--space-2); }
+
+/* ── Ajuda: glossário ── */
+.glossario { display: flex; flex-direction: column; gap: var(--space-4); }
+.glossario dt { font-weight: 600; font-family: var(--font-display); font-size: 1.02rem; }
+.glossario dd { margin: var(--space-1) 0 0; color: var(--text-muted); font-size: 0.92rem; }
+
+/* ── Mockup do launcher / chrome ilustrativo não é usado no app real — mantido fora ── */

@@ -38,6 +38,16 @@ TipoRepertorio = Literal[
 ]
 
 
+class ConexaoTeste(BaseModel):
+    """Saída do teste de conexão do assistente de primeira execução (tier 6,
+    review/routes/comecar.py) — a única chamada do projeto sem propósito analítico,
+    só para confirmar que a chave colada funciona antes de gravá-la em `.env`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ok: bool = Field(description="Sempre true — só confirma que o serviço respondeu.")
+
+
 class TriagemResultado(BaseModel):
     """Saída do Tier 1 — mapeia direto para documento.tier1_relevante/tier1_confianca."""
 

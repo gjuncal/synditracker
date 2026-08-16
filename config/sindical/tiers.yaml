@@ -104,3 +104,18 @@ tiers:
       input_cache_hit: 0.0028
       input_cache_miss: 0.14
       output: 0.28
+
+  6:
+    # Teste de conexão do assistente de primeira execução (review/routes/comecar.py) —
+    # confirma que a chave colada funciona, com latência real, antes de gravá-la em
+    # .env. Prompt de uma linha, sem few-shot: o único propósito é a chamada em si.
+    tarefa: teste_conexao
+    provider: deepseek
+    model: deepseek-v4-flash
+    mode: TOOLS
+    prompt: teste_conexao.jinja
+    max_retries: 1
+    preco_usd_por_milhao:
+      input_cache_hit: 0.0028
+      input_cache_miss: 0.14
+      output: 0.28

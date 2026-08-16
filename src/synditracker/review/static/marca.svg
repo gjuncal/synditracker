@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- SyndiTracker — marca completa, 3 tintas. Standalone (cores fixas, não var(--red))
+       porque favicon/apple-touch-icon são carregados fora do contexto CSS da página —
+       ver o <symbol id="fm"> em templates/base.html para a versão que herda o tema. -->
+  <path fill="#a5123f" d="M213.3 15.7A246 246 0 1 1 67.6 416.2L139.6 355.7A152 152 0 1 0 229.6 108.3Z"/>
+  <path fill="#d8506f" d="M213.3 15.7A246 246 0 0 1 414.2 69.6L353.7 141.6A152 152 0 0 0 229.6 108.3Z"/>
+  <path fill="none" stroke="#a5123f" stroke-width="44" stroke-linecap="round" d="M32 478L112 384"/>
+  <g transform="translate(166 196) rotate(-40)">
+    <path fill="#d8506f" d="M-6-58L-86-58A26 26 0 0 0-112-32L-112 32A26 26 0 0 0-86 58L-6 58Z"/>
+    <path fill="#a5123f" d="M-6-58L86-58A26 26 0 0 1 112-32L112 32A26 26 0 0 1 86 58L-6 58Z"/>
+  </g>
+  <path fill="none" stroke="#6d0a2a" stroke-width="56" stroke-linecap="round" d="M203 197L440 439"/>
+  <path fill="none" stroke="#a5123f" stroke-width="14" stroke-linecap="round" d="M231 197L438 409"/>
+</svg>

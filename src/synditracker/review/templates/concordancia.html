@@ -3,9 +3,14 @@
 {% block content %}
   <div class="page-head">
     <div>
-      <h1>Concordância entre codificadores</h1>
+      <h1>Confiabilidade</h1>
       <p>α de Krippendorff — só é calculável quando ≥1 unidade tem ≥2 codificadores distintos.</p>
     </div>
+  </div>
+
+  <div class="tabs">
+    <a href="/painel/qualidade">Visão geral</a>
+    <a href="/concordancia" class="active">Concordância</a>
   </div>
 
   {% macro alpha_card(titulo, resultado, formula) %}

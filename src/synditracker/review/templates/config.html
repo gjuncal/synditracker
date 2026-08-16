@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}Configuração{% endblock %}
+{% block content %}
+  <div class="page-head">
+    <div>
+      <h1>Configuração</h1>
+      <p>Chave de acesso, teto de gasto e o que fica visível no modo avançado.</p>
+    </div>
+  </div>
+
+  <h2 style="margin-bottom: var(--space-3)">Serviço de leitura</h2>
+  <div class="card" style="margin-bottom: var(--space-5)">
+    {% if chave_mascarada %}
+    <p style="margin-bottom: var(--space-3)">Chave atual: <span class="mono">{{ chave_mascarada }}</span></p>
+    {% else %}
+    <p style="margin-bottom: var(--space-3); color: var(--warn)">Nenhuma chave configurada ainda.</p>
+    {% endif %}
+    <form method="post" action="/comecar/salvar-chave">
+      <input type="hidden" name="proximo" value="/config" />
+      <div class="field">
+        <label for="chave-input-cfg">{{ "Trocar a chave" if chave_mascarada else "Colar a chave" }}</label>
+        <input type="password" id="chave-input-cfg" name="chave" autocomplete="off" placeholder="sk-..." />
+      </div>
+      <div style="display:flex; gap: var(--space-3); align-items:center; margin-bottom: var(--space-3)">
+        <button type="button" class="btn" hx-post="/comecar/testar-chave" hx-include="#chave-input-cfg" hx-target="#resultado-teste-cfg" hx-swap="innerHTML">
+          Testar conexão
+        </button>
+      </div>
+      <div id="resultado-teste-cfg"></div>
+      <button type="submit" class="btn btn-primary">Salvar chave</button>
+    </form>
+  </div>
+
+  <h2 style="margin-bottom: var(--space-3)">Teto de gasto mensal</h2>
+  <div class="card" style="margin-bottom: var(--space-5)">
+    <p style="margin-bottom: var(--space-3)">
+      Gasto no mês corrente: <strong class="mono">US$ {{ "%.3f"|format(gasto_mes_atual) }}</strong>
+      {% if orcamento_mensal_usd %} de <strong class="mono">US$ {{ "%.2f"|format(orcamento_mensal_usd) }}</strong>{% endif %}
+    </p>
+    {% if orcamento_mensal_usd %}
+    <div class="bar {{ 'warn' if gasto_mes_atual >= orcamento_mensal_usd else '' }}" style="margin-bottom: var(--space-4)">
+      <span style="width: {{ [100, (100 * gasto_mes_atual / orcamento_mensal_usd)|round(1)]|min }}%"></span>
+    </div>
+    {% endif %}
+    <form method="post" action="/config/orcamento" class="field-row">
+      <div class="field" style="margin-bottom: 0">
+        <label for="orcamento-input">Limite em dólares (vazio = sem limite)</label>
+        <input type="text" id="orcamento-input" name="orcamento_mensal_usd" value="{{ orcamento_mensal_usd if orcamento_mensal_usd else '' }}" placeholder="ex.: 5.00" style="min-width: 140px" />
+      </div>
+      <button type="submit" class="btn btn-primary">Salvar</button>
+    </form>
+    <p class="empty-note" style="margin-top: var(--space-3)">
+      Ao alcançar o teto, uma busca em andamento para com segurança — o que já foi
+      processado continua salvo, nada se perde.
+    </p>
+  </div>
+
+  <h2 style="margin-bottom: var(--space-3)">Modo avançado</h2>
+  <div class="card" style="margin-bottom: var(--space-5)">
+    <p style="margin-bottom: var(--space-3)">
+      Liga detalhes técnicos nas telas — caminhos de arquivo, o registro completo de
+      execuções, opções por estágio. Desligado por padrão porque o dia a dia deste
+      produto não precisa disso.
+    </p>
+    <form method="post" action="/config/modo-avancado" style="display:flex; align-items:center; gap: var(--space-3)">
+      <label class="checkbox">
+        <input type="checkbox" name="ligado" value="on" {{ 'checked' if modo_avancado_ligado }} />
+        Mostrar detalhes técnicos
+      </label>
+      <button type="submit" class="btn">Salvar</button>
+    </form>
+
+    {% if modo_avancado_ligado %}
+    <div class="statusbar-detalhe" style="margin-top: var(--space-4)">
+      <div class="item"><span>Banco de dados</span><span class="mono">{{ db_path }}</span></div>
+      <div class="item"><span>Diretório de configuração</span><span class="mono">{{ config_dir }}</span></div>
+      <div class="item"><span>Endereço do servidor</span><span class="mono">{{ review_host }}:{{ review_port }}</span></div>
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="aviso-card">
+    <b>Só para este computador</b>
+    <span>
+      Este servidor escuta apenas em <span class="mono">127.0.0.1</span> e não tem
+      senha — é assim de propósito, para uso de uma pessoa só, numa máquina só. Não
+      exponha esta porta na rede.
+    </span>
+  </div>
+
+  <p style="margin-top: var(--space-4)"><a href="/comecar/1">Rodar o assistente de primeira execução de novo →</a></p>
+{% endblock %}

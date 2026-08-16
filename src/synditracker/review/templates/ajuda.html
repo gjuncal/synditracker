@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}Ajuda{% endblock %}
+{% block content %}
+  <div class="page-head">
+    <div>
+      <h1>Ajuda</h1>
+      <p>O vocabulário do método (que fica) e o que fazer quando alguma coisa trava.</p>
+    </div>
+  </div>
+
+  <h2 style="margin-bottom: var(--space-3)">Glossário do método</h2>
+  <div class="card" style="margin-bottom: var(--space-5)">
+    <dl class="glossario">
+      <div>
+        <dt>Power Resources Approach (PRA)</dt>
+        <dd>O método de codificação usado neste projeto — descreve uma ação sindical pelo tipo de recurso de poder que ela mobiliza, constrói ou converte, e pelas capacidades de coordenação de uma campanha.</dd>
+      </div>
+      <div>
+        <dt>Evento</dt>
+        <dd>Uma ação sindical concreta (greve, boicote, campanha de denúncia...), reconstruída a partir de um ou mais documentos que falam dela. Um evento não é o mesmo que a notícia que o relata — várias notícias podem descrever o mesmo evento.</dd>
+      </div>
+      <div>
+        <dt>Campanha</dt>
+        <dd>Dois ou mais eventos com o mesmo alvo, coordenados entre países dentro de uma janela de tempo. É o nível em que a Camada C é codificada.</dd>
+      </div>
+      <div>
+        <dt>Camada A — repertório</dt>
+        <dd>Que tipo de ação foi essa: greve total, paralisação, boicote, acordo marco global, e assim por diante.</dd>
+      </div>
+      <div>
+        <dt>Camada B — recurso de poder</dt>
+        <dd>Qual recurso o evento mobilizou, construiu ou converteu — estrutural (posição na cadeia produtiva), associativo (organização coletiva), institucional (lei, acordo) ou societal (aliança com a sociedade civil).</dd>
+      </div>
+      <div>
+        <dt>Camada C — capacidades</dt>
+        <dd>No nível da campanha: articulação, intermediação, enquadramento, aprendizado/flexibilidade — as capacidades de coordenação que uma rede sindical precisa ter para sustentar uma campanha transnacional.</dd>
+      </div>
+      <div>
+        <dt>Proposto / Ratificado / Rejeitado</dt>
+        <dd>Todo evento e campanha chega como "proposto" — uma sugestão do sistema, nunca um fato consumado. Só um humano ratifica (confirma) ou rejeita; o sistema nunca ratifica sozinho.</dd>
+      </div>
+      <div>
+        <dt>α de Krippendorff</dt>
+        <dd>Uma medida de 0 a 1 de quanto dois codificadores (humano ou máquina) concordam entre si na mesma decisão. Aparece em Resultados → Confiabilidade.</dd>
+      </div>
+    </dl>
+  </div>
+
+  <h2 style="margin-bottom: var(--space-3)">Quando algo trava</h2>
+  <div class="card">
+    <dl class="glossario">
+      <div>
+        <dt>"Nenhuma chave de acesso configurada"</dt>
+        <dd>O serviço de leitura não tem como responder sem uma chave. Vá em Configuração e cole uma — leva um minuto e o teste de conexão confirma na hora se funcionou.</dd>
+      </div>
+      <div>
+        <dt>"O serviço de leitura não aceitou a chave"</dt>
+        <dd>Ela pode ter sido revogada ou copiada pela metade. Gere uma nova em platform.deepseek.com e cole de novo em Configuração.</dd>
+      </div>
+      <div>
+        <dt>Um site "não autorizou a leitura"</dt>
+        <dd>Esse site tem uma política própria (robots.txt) que bloqueia coleta automática — o sistema respeita isso e guarda só o título, não o texto completo. Não é um erro para corrigir.</dd>
+      </div>
+      <div>
+        <dt>"Nada novo desde a última busca"</dt>
+        <dd>As fontes cadastradas simplesmente não publicaram nada novo. Normal, principalmente em buscas seguidas de perto.</dd>
+      </div>
+      <div>
+        <dt>"O limite de gasto do mês foi alcançado"</dt>
+        <dd>A busca parou sozinha, com segurança — o que já tinha sido processado continua salvo. Para continuar agora, aumente o teto em Configuração.</dd>
+      </div>
+      <div>
+        <dt>A primeira leitura demora mais que as outras</dt>
+        <dd>Na primeira vez, o sistema baixa um modelo local para comparar o significado dos textos — só acontece uma vez, depois fica em cache.</dd>
+      </div>
+      <div>
+        <dt>Nada disso resolveu</dt>
+        <dd>Em Configuração, ligue "Mostrar detalhes técnicos" — isso expõe os caminhos de arquivo e o registro completo de execuções, que ajudam quem for investigar mais fundo.</dd>
+      </div>
+    </dl>
+  </div>
+{% endblock %}

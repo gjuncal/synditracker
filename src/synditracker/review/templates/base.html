@@ -3,20 +3,56 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>{% block title %}SyndiTracker{% endblock %} — Revisão</title>
+  <title>{% block title %}SyndiTracker{% endblock %} — SyndiTracker</title>
+  <link rel="icon" type="image/svg+xml" href="/static/marca-compacta.svg" />
   <link rel="stylesheet" href="/static/app.css" />
   <script src="https://unpkg.com/htmx.org@2.0.4" defer></script>
 </head>
 <body>
+  <!-- Marca — foice e martelo em duas variantes. "fm" (3 tintas) para tudo ≥48px
+       (cabeçalho, assistente); "fmc" (1 tinta, traço mais grosso) para <48px, onde o
+       facetamento vira mancha em vez de informação — ver plano de UI, seção Identidade.
+       Definida uma vez aqui porque <use> referencia o mesmo fragmento em toda página. -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <symbol id="fm" viewBox="0 0 512 512">
+      <path style="fill:var(--accent)" d="M213.3 15.7A246 246 0 1 1 67.6 416.2L139.6 355.7A152 152 0 1 0 229.6 108.3Z"/>
+      <path style="fill:var(--accent-hi)" d="M213.3 15.7A246 246 0 0 1 414.2 69.6L353.7 141.6A152 152 0 0 0 229.6 108.3Z"/>
+      <path style="fill:none;stroke:var(--accent);stroke-width:44;stroke-linecap:round" d="M32 478L112 384"/>
+      <g transform="translate(166 196) rotate(-40)">
+        <path style="fill:var(--accent-hi)" d="M-6-58L-86-58A26 26 0 0 0-112-32L-112 32A26 26 0 0 0-86 58L-6 58Z"/>
+        <path style="fill:var(--accent)" d="M-6-58L86-58A26 26 0 0 1 112-32L112 32A26 26 0 0 1 86 58L-6 58Z"/>
+      </g>
+      <path style="fill:none;stroke:var(--accent-deep);stroke-width:56;stroke-linecap:round" d="M203 197L440 439"/>
+      <path style="fill:none;stroke:var(--accent);stroke-width:14;stroke-linecap:round" d="M231 197L438 409"/>
+    </symbol>
+    <symbol id="fmc" viewBox="0 0 512 512">
+      <path style="fill:var(--accent)" d="M212.9 11.8A248 248 0 1 1 66 415.5L158 338.3A128 128 0 1 0 233.8 129.9Z"/>
+      <path style="fill:none;stroke:var(--accent);stroke-width:52;stroke-linecap:round" d="M30 474L114 390"/>
+      <rect style="fill:var(--accent)" x="-110" y="-68" width="220" height="136" rx="26" transform="translate(158 188) rotate(-40)"/>
+      <path style="fill:none;stroke:var(--accent);stroke-width:68;stroke-linecap:round" d="M196 190L436 430"/>
+    </symbol>
+  </svg>
+
   <div class="shell">
     <nav class="sidebar">
-      <div class="brand">SyndiTracker<small>Revisão &amp; confiabilidade</small></div>
+      <div class="brand">
+        <svg class="mark" viewBox="0 0 512 512" role="img" aria-label="SyndiTracker"><use href="#fmc"/></svg>
+        <span class="wordmark">SyndiTracker<small>Ação sindical global</small></span>
+      </div>
       <div class="nav">
-        <a href="/fila" class="{{ 'active' if request.url.path == '/fila' or request.url.path.startswith('/eventos') or request.url.path.startswith('/campanhas') else '' }}">Fila de revisão</a>
-        <a href="/concordancia" class="{{ 'active' if request.url.path == '/concordancia' else '' }}">Concordância</a>
-        <a href="/fontes" class="{{ 'active' if request.url.path == '/fontes' else '' }}">Saúde das fontes</a>
-        <a href="/painel" class="{{ 'active' if request.url.path == '/painel' else '' }}">Painel — Pulso</a>
-        <a href="/painel/qualidade" class="{{ 'active' if request.url.path == '/painel/qualidade' else '' }}">Painel — Qualidade</a>
+        <a href="/" class="{{ 'active' if request.url.path == '/' }}">Início</a>
+        <a href="/fila" class="{{ 'active' if request.url.path == '/fila' or request.url.path.startswith('/eventos') or request.url.path.startswith('/campanhas') else '' }}">
+          Revisar
+          {% if contagem_revisao() > 0 %}<span class="nav-count">{{ contagem_revisao() }}</span>{% endif %}
+        </a>
+        <div class="nav-group">
+          <span class="nav-caption">Resultados</span>
+          <a href="/painel" class="{{ 'active' if request.url.path == '/painel' else '' }}">Visão geral</a>
+          <a href="/painel/qualidade" class="{{ 'active' if request.url.path in ('/painel/qualidade', '/concordancia') else '' }}">Confiabilidade</a>
+        </div>
+        <a href="/fontes" class="{{ 'active' if request.url.path == '/fontes' else '' }}">Fontes</a>
+        <a href="/config" class="{{ 'active' if request.url.path == '/config' else '' }}">Configuração</a>
+        <a href="/ajuda" class="{{ 'active' if request.url.path == '/ajuda' else '' }}">Ajuda</a>
       </div>
       <div class="codificador-badge">
         Codificando como
@@ -24,7 +60,7 @@
         codebook {{ codebook.versao }}
       </div>
     </nav>
-    <main>
+    <main{% block mainclass %}{% endblock %}>
       {% block content %}{% endblock %}
     </main>
   </div>

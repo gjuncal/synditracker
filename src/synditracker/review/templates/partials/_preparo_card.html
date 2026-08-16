@@ -1,0 +1,39 @@
+{% if job and job.status == 'rodando' %}
+<div id="preparo-area" hx-get="/comecar/preparar/status" hx-trigger="every 1s" hx-swap="outerHTML">
+  <div class="etapa-lista">
+    {% for e in job.etapas %}
+    <div class="etapa-row {{ e.status }}">
+      <span class="ic">{% if e.status == 'concluida' %}✓{% elif e.status == 'rodando' %}▶{% elif e.status == 'erro' %}✕{% else %}·{% endif %}</span>
+      <span>{{ e.rotulo }}{% if e.status == 'rodando' and e.chave == 'leitor' %} — só na primeira vez, cerca de um minuto{% endif %}</span>
+      <span class="qtd">{{ e.detalhe if e.status == 'concluida' else '' }}</span>
+    </div>
+    {% endfor %}
+  </div>
+  {% for aviso in job.avisos %}
+  <div class="aviso-card" style="margin-top: var(--space-3)"><b>Aviso</b><span>{{ aviso }}</span></div>
+  {% endfor %}
+</div>
+
+{% elif job and job.status == 'concluido' %}
+<div id="preparo-area">
+  <div class="statusbar" style="margin-bottom: var(--space-4)">
+    <span class="tick">✓</span>
+    <span class="txt"><b>Tudo pronto</b>Banco, fontes e leitor de textos preparados.</span>
+  </div>
+  <a href="/" class="btn btn-primary btn-xl">Ir para o Início</a>
+</div>
+
+{% elif job and job.status == 'erro' %}
+<div id="preparo-area">
+  <div class="erro-card">
+    <b>Algo não terminou</b>
+    <span>{{ job.erro }}</span>
+  </div>
+  <button type="button" class="btn btn-primary" style="margin-top: var(--space-3)" hx-post="/comecar/preparar" hx-target="#preparo-area" hx-swap="outerHTML">Tentar de novo</button>
+</div>
+
+{% else %}
+<div id="preparo-area">
+  <button type="button" class="btn btn-primary btn-xl" hx-post="/comecar/preparar" hx-target="#preparo-area" hx-swap="outerHTML">Preparar tudo</button>
+</div>
+{% endif %}

@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Começar{% endblock %}
+{% block content %}
+  <div class="wizard">
+    <div class="wizard-steps">
+      <i class="{{ 'feita' if passo > 1 else 'atual' }}"></i>
+      <i class="{{ 'feita' if passo > 2 else ('atual' if passo == 2 else '') }}"></i>
+      <i class="{{ 'atual' if passo == 3 else '' }}"></i>
+      <span style="margin-left: var(--space-2)">PASSO {{ passo }} DE 3</span>
+    </div>
+
+    {% if passo == 1 %}
+      <h1>Bem-vindo ao SyndiTracker</h1>
+      <p>
+        Em três passos curtos o sistema fica pronto para buscar notícias de ação
+        sindical sozinho. Nada aqui exige saber programar.
+      </p>
+      <div class="card">
+        <p style="margin: 0">
+          Os dados coletados (notícias, eventos, campanhas) ficam guardados neste
+          computador, em:
+        </p>
+        <p class="mono" style="margin: var(--space-2) 0 0; color: var(--text-muted)">{{ data_dir }}</p>
+      </div>
+      <div class="wizard-nav">
+        <a href="/comecar/2" class="btn btn-primary btn-xl">Continuar</a>
+        <a href="/" class="btn">Pular</a>
+      </div>
+
+    {% elif passo == 2 %}
+      <h1>Conectar o serviço de leitura</h1>
+      <p>
+        O SyndiTracker usa um serviço de inteligência artificial para ler cada
+        notícia e dizer se ela fala de ação sindical. Esse serviço cobra por uso —
+        na prática, poucos dólares por mês no volume normal deste projeto.
+      </p>
+      <p>
+        Crie uma conta em <strong>platform.deepseek.com</strong>, gere uma chave e
+        cole abaixo. Ela fica só neste computador, guardada em <code>.env</code>.
+      </p>
+      {% if tem_chave %}
+      <p style="color: var(--success); font-size: 0.88rem">Já existe uma chave configurada — cole uma nova só se quiser trocá-la.</p>
+      {% endif %}
+      <form method="post" action="/comecar/salvar-chave">
+        <div class="field">
+          <label for="chave-input">Chave de acesso</label>
+          <input type="password" id="chave-input" name="chave" autocomplete="off" placeholder="sk-..." />
+        </div>
+        <div style="display:flex; gap: var(--space-3); align-items:center; margin-bottom: var(--space-3)">
+          <button type="button" class="btn" hx-post="/comecar/testar-chave" hx-include="#chave-input" hx-target="#resultado-teste" hx-swap="innerHTML">
+            Testar conexão
+          </button>
+        </div>
+        <div id="resultado-teste"></div>
+        <div class="wizard-nav">
+          <button type="submit" class="btn btn-primary btn-xl">Continuar</button>
+          <a href="/comecar/1" class="btn">Voltar</a>
+          <a href="/" class="btn btn-ghost">Configurar depois</a>
+        </div>
+      </form>
+
+    {% elif passo == 3 %}
+      <h1>Quase lá</h1>
+      <p>
+        Falta preparar o banco de dados, carregar as fontes cadastradas e baixar o
+        leitor de textos local (só na primeira vez, cerca de um minuto).
+      </p>
+      <div class="card">
+        {% include "partials/_preparo_card.html" %}
+      </div>
+      <div class="wizard-nav">
+        <a href="/comecar/2" class="btn">Voltar</a>
+      </div>
+    {% endif %}
+  </div>
+{% endblock %}

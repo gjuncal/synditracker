@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- SyndiTracker — marca compacta, 1 tinta. Verificada por render (não por suposição)
+       para permanecer legível em favicon (16px) e aba: anel engrossado, martelo maior,
+       sem facetamento — abaixo de 48px o facetamento vira sujeira, não informação. -->
+  <path fill="#a5123f" d="M212.9 11.8A248 248 0 1 1 66 415.5L158 338.3A128 128 0 1 0 233.8 129.9Z"/>
+  <path fill="none" stroke="#a5123f" stroke-width="52" stroke-linecap="round" d="M30 474L114 390"/>
+  <rect fill="#a5123f" x="-110" y="-68" width="220" height="136" rx="26" transform="translate(158 188) rotate(-40)"/>
+  <path fill="none" stroke="#a5123f" stroke-width="68" stroke-linecap="round" d="M196 190L436 430"/>
+</svg>

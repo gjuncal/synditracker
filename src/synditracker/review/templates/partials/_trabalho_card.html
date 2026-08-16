@@ -1,0 +1,64 @@
+{% if job and job.status == 'rodando' %}
+<div id="trabalho-area" class="card trabalho-card" hx-get="/trabalho/status" hx-trigger="every 1s" hx-swap="outerHTML">
+  <div class="trabalho-head">
+    <h3>{{ job.titulo }}…</h3>
+    <span class="cta-custo">{{ decorrido }} · US$ {{ "%.3f"|format(job.custo_usd) }} até agora</span>
+  </div>
+  <div class="progress-track"><span class="progress-fill" style="width: {{ percentual }}%"></span></div>
+  <div class="etapa-lista">
+    {% for e in job.etapas %}
+    <div class="etapa-row {{ e.status }}">
+      <span class="ic">{% if e.status == 'concluida' %}✓{% elif e.status == 'rodando' %}▶{% elif e.status == 'erro' %}✕{% else %}·{% endif %}</span>
+      <span>{{ e.rotulo }}</span>
+      <span class="qtd">
+        {%- if e.status == 'concluida' %}{{ e.detalhe }}
+        {%- elif e.status == 'rodando' and e.total %}{{ e.atual }} / {{ e.total }}
+        {%- elif e.status == 'rodando' %}{{ e.detalhe or '…' }}
+        {%- else %}—{% endif -%}
+      </span>
+    </div>
+    {% endfor %}
+  </div>
+  {% for aviso in job.avisos %}
+  <div class="aviso-card"><b>Aviso</b><span>{{ aviso }}</span></div>
+  {% endfor %}
+  <div style="display:flex; gap: var(--space-3); align-items:center">
+    <button type="button" class="btn" hx-post="/trabalho/cancelar" hx-target="#trabalho-area" hx-swap="outerHTML">Parar</button>
+    <span class="cta-custo">para depois do item atual — nada é perdido</span>
+  </div>
+</div>
+
+{% elif job and job.status in ('erro', 'cancelado') %}
+<div id="trabalho-area" class="card trabalho-card">
+  <div class="erro-card">
+    <b>{% if job.status == 'cancelado' %}Busca interrompida{% else %}A busca parou{% endif %}</b>
+    <span>{{ job.erro or "Interrompida a pedido — o que já tinha sido processado continua salvo." }}</span>
+  </div>
+  <div class="cta-principal">
+    <button type="button" class="btn btn-primary btn-xl" hx-post="/trabalho/iniciar" hx-target="#trabalho-area" hx-swap="outerHTML">Buscar novidades</button>
+    {% if job.erro_codigo == 'chave_ausente' %}
+    <a href="/config" class="btn">Abrir Configuração</a>
+    {% elif custo_estimado > 0 %}
+    <span class="cta-custo">custo estimado ≈ US$ {{ "%.3f"|format(custo_estimado) }}</span>
+    {% endif %}
+  </div>
+</div>
+
+{% else %}
+<div id="trabalho-area" class="card trabalho-card">
+  {% if job and job.status == 'concluido' %}
+  <div class="statusbar">
+    <span class="tick">✓</span>
+    <span class="txt"><b>Última busca concluída</b>{{ job.etapas[-1].detalhe if job.etapas else '' }} · US$ {{ "%.3f"|format(job.custo_usd) }}</span>
+  </div>
+  {% endif %}
+  <div class="cta-principal">
+    <button type="button" class="btn btn-primary btn-xl" hx-post="/trabalho/iniciar" hx-target="#trabalho-area" hx-swap="outerHTML">Buscar novidades</button>
+    {% if custo_estimado > 0 %}
+    <span class="cta-custo">custo estimado ≈ US$ {{ "%.3f"|format(custo_estimado) }}</span>
+    {% else %}
+    <span class="cta-custo">nada pendente para ler no momento</span>
+    {% endif %}
+  </div>
+</div>
+{% endif %}

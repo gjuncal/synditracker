@@ -1451,6 +1451,126 @@ def listar_codificadores(conn: sqlite3.Connection) -> list[CodificadorDB]:
     return [CodificadorDB(id=row["id"], tipo=row["tipo"], rotulo=row["rotulo"]) for row in rows]
 
 
+# ═══════════ UI sem terminal — painel Início, orçamento, motor de trabalhos ═══════════
+# Fase 4/7 do plano de UI web. Nada aqui recalcula uma métrica que já existe em outro
+# lugar (funil_geral, saude_fontes) — só cobre o que faltava: histórico de execuções
+# com custo, gasto do mês corrente e backlog pendente por estágio.
+
+
+@dataclass(frozen=True)
+class RunDB:
+    id: int
+    comando: str
+    iniciado_em: str
+    concluido_em: str | None
+    status: str
+    custo_usd: float
+
+
+def ultimos_runs(conn: sqlite3.Connection, *, limit: int = 10) -> list[RunDB]:
+    rows = conn.execute(
+        """
+        SELECT r.id, r.comando, r.iniciado_em, r.concluido_em, r.status,
+          COALESCE((SELECT SUM(custo_usd) FROM llm_call WHERE run_id = r.id), 0.0) AS custo_usd
+        FROM run r ORDER BY r.iniciado_em DESC LIMIT ?
+        """,
+        (limit,),
+    ).fetchall()
+    return [
+        RunDB(
+            id=row["id"],
+            comando=row["comando"],
+            iniciado_em=row["iniciado_em"],
+            concluido_em=row["concluido_em"],
+            status=row["status"],
+            custo_usd=row["custo_usd"],
+        )
+        for row in rows
+    ]
+
+
+def gasto_mes_atual(conn: sqlite3.Connection) -> float:
+    """`criado_em` é sempre `datetime.now(UTC).isoformat()` (llm/audit.py) — o prefixo
+    de 7 caracteres ('2026-08') ordena e compara como string sem precisar de
+    `strftime` sobre a coluna inteira."""
+    row = conn.execute(
+        "SELECT COALESCE(SUM(custo_usd), 0.0) AS total FROM llm_call "
+        "WHERE substr(criado_em, 1, 7) = strftime('%Y-%m', 'now')"
+    ).fetchone()
+    return float(row["total"])
+
+
+def custo_medio_por_chamada(
+    conn: sqlite3.Connection, *, tier: int, ultimas_n: int = 50
+) -> float | None:
+    """Média real das últimas N chamadas bem-sucedidas desse tier — base da estimativa
+    de custo pré-execução. `None` quando o tier nunca rodou (sem histórico para média)."""
+    row = conn.execute(
+        """
+        SELECT AVG(custo_usd) AS media FROM (
+          SELECT custo_usd FROM llm_call
+          WHERE tier = ? AND json_valido = 1 AND custo_usd IS NOT NULL
+          ORDER BY criado_em DESC LIMIT ?
+        )
+        """,
+        (tier, ultimas_n),
+    ).fetchone()
+    return float(row["media"]) if row["media"] is not None else None
+
+
+def contagem_fila(conn: sqlite3.Connection) -> int:
+    """Total de eventos + campanhas em status 'proposto' — só a contagem, sem o join
+    completo que `fila_eventos`/`fila_campanhas` fazem para calcular prioridade. Usado
+    pelo emblema da barra lateral (renderiza em toda página, então precisa ser barato)."""
+    eventos = conn.execute(
+        "SELECT COUNT(*) AS n FROM evento WHERE status_verificacao = 'proposto'"
+    ).fetchone()
+    campanhas = conn.execute(
+        "SELECT COUNT(*) AS n FROM campanha WHERE status_verificacao = 'proposto'"
+    ).fetchone()
+    return int(eventos["n"]) + int(campanhas["n"])
+
+
+@dataclass(frozen=True)
+class PendentesDB:
+    tier0: int
+    tier1: int
+    tier2: int
+    pra_b: int
+    pra_c: int
+
+
+def contagens_pendentes(conn: sqlite3.Connection) -> PendentesDB:
+    def _n(sql: str) -> int:
+        row = conn.execute(sql).fetchone()  # noqa: S608 — sql é literal fixo abaixo, não input
+        return int(row["n"])
+
+    return PendentesDB(
+        tier0=_n("SELECT COUNT(*) AS n FROM documento WHERE tier0_passou IS NULL"),
+        tier1=_n(
+            "SELECT COUNT(*) AS n FROM documento "
+            "WHERE tier0_passou = 1 AND tier1_relevante IS NULL"
+        ),
+        tier2=_n(
+            "SELECT COUNT(*) AS n FROM documento "
+            "WHERE tier1_relevante = 1 AND evento_id IS NULL"
+        ),
+        pra_b=_n(
+            "SELECT COUNT(*) AS n FROM evento e WHERE e.status_verificacao IN "
+            "('proposto','ratificado') AND EXISTS "
+            "(SELECT 1 FROM documento d WHERE d.evento_id = e.id AND d.texto IS NOT NULL) "
+            "AND NOT EXISTS (SELECT 1 FROM codificacao c WHERE c.evento_id = e.id "
+            "AND c.camada = 'B' AND c.codificador_id LIKE 'pipeline:%')"
+        ),
+        pra_c=_n(
+            "SELECT COUNT(*) AS n FROM campanha c WHERE c.status_verificacao IN "
+            "('proposto','ratificado') AND NOT EXISTS "
+            "(SELECT 1 FROM codificacao cod WHERE cod.campanha_id = c.id AND cod.camada = 'C' "
+            "AND cod.codificador_id LIKE 'pipeline:%')"
+        ),
+    )
+
+
 def matriz_codificacoes(
     conn: sqlite3.Connection, *, camada: str, unidade: str
 ) -> dict[int, dict[str, list[str]]]:
