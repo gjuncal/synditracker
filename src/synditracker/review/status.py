@@ -40,7 +40,7 @@ def saude_sistema(settings: Settings) -> tuple[str, list[str]]:
     itens: list[str] = []
     nivel = "ok"
 
-    if not settings.deepseek_api_key:
+    if not settings.openrouter_api_key:
         itens.append("Nenhuma chave de acesso configurada para o serviço de leitura.")
         nivel = "atencao"
 

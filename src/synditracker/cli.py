@@ -169,6 +169,7 @@ def doctor() -> None:
     for nome, valor in (
         ("ANTHROPIC_API_KEY", settings.anthropic_api_key),
         ("DEEPSEEK_API_KEY", settings.deepseek_api_key),
+        ("OPENROUTER_API_KEY", settings.openrouter_api_key),
     ):
         estado = "[green]definida[/green]" if valor else "[dim]não definida[/dim]"
         table.add_row(f"synditracker_{nome.lower()}", estado)
@@ -436,7 +437,7 @@ def process(
 def _print_estagio_error(exc: EstagioError) -> None:
     if exc.codigo == "chave_ausente":
         console.print(
-            f"[red]{exc}[/red] Configure SYNDITRACKER_DEEPSEEK_API_KEY (ver .env.example) "
+            f"[red]{exc}[/red] Configure SYNDITRACKER_OPENROUTER_API_KEY (ver .env.example) "
             "antes de rodar este estágio. Rode `synditracker doctor` para conferir."
         )
     else:
@@ -658,7 +659,7 @@ def start(
     host_final = host or settings.review_host
     port_final = port or settings.review_port
     url = f"http://{host_final}:{port_final}"
-    destino = "/comecar" if primeira_vez or not settings.deepseek_api_key else "/"
+    destino = "/comecar" if primeira_vez or not settings.openrouter_api_key else "/"
 
     if abrir_navegador:
         threading.Timer(1.2, lambda: webbrowser.open(url + destino)).start()
@@ -695,9 +696,9 @@ def eval_cmd(
         raise typer.Exit(code=1)
 
     settings = get_settings()
-    if not settings.deepseek_api_key:
+    if not settings.openrouter_api_key:
         console.print(
-            f"[yellow]Gold tem {len(eventos)} eventos, mas DEEPSEEK_API_KEY não está "
+            f"[yellow]Gold tem {len(eventos)} eventos, mas OPENROUTER_API_KEY não está "
             "definida[/yellow] — configure para rodar a avaliação de verdade."
         )
         raise typer.Exit(code=1)
@@ -715,7 +716,7 @@ def eval_cmd(
             tier1,
             prompt_nome=tier1.prompt,
             prompts_dir=settings.prompts_dir,
-            api_key=settings.deepseek_api_key,
+            api_key=settings.openrouter_api_key,
             max_retries=tier1.max_retries,
         )
         return resultado.dado.e_acao_sindical

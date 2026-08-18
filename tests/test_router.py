@@ -10,19 +10,21 @@ from synditracker.settings import get_settings
 
 def test_carrega_tiers_yaml_real() -> None:
     """Decisão do usuário (2026-08-06): nenhum provider Anthropic é usado neste
-    projeto — todos os tiers rodam em deepseek, sem fallback. Tier 6 (teste_conexao)
-    entrou com o assistente de primeira execução da UI web — não faz parte da cascata
-    de coleta/codificação, só confirma que uma chave colada funciona."""
+    projeto — todos os tiers rodam em DeepSeek V4 Flash, sem fallback. Tier 6
+    (teste_conexao) entrou com o assistente de primeira execução da UI web — não faz
+    parte da cascata de coleta/codificação, só confirma que uma chave colada funciona.
+    Roteado via OpenRouter desde 2026-08-17 (mesmo modelo, provider/endpoint diferente
+    — ver tiers.yaml)."""
     settings = get_settings()
     config = load_tiers(settings.tiers_path)
     assert set(config.tiers) == {1, 2, 3, 4, 5, 6}
 
     for numero, tier in config.tiers.items():
-        assert tier.provider == "deepseek", f"tier {numero} não é deepseek: {tier.provider}"
+        assert tier.provider == "openrouter", f"tier {numero} não é openrouter: {tier.provider}"
         assert tier.fallback is None, f"tier {numero} tem fallback — não deveria"
 
     tier1 = resolver_tier(config, 1)
-    assert tier1.model == "deepseek-v4-flash"
+    assert tier1.model == "deepseek/deepseek-v4-flash-0731"
     assert tier1.mode == "TOOLS"
     assert tier1.prompt == "tier1_triagem.jinja"
     assert tier1.preco_usd_por_milhao is not None

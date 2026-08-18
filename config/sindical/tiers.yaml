@@ -1,5 +1,13 @@
 # Roteamento de LLM por tier — IMPLEMENTATION_PLAN.md §4.3.
 #
+# ATUALIZAÇÃO 2026-08-17: roteado via OpenRouter (`provider: openrouter`,
+# base URL https://openrouter.ai/api/v1), não mais direto na API da DeepSeek — decisão
+# do usuário para reaproveitar a SYNDITRACKER_OPENROUTER_API_KEY já existente na máquina.
+# Modelo alvo continua o mesmo (DeepSeek V4 Flash), só o provider/endpoint mudou; slug
+# confirmado ao vivo em openrouter.ai/deepseek em 2026-08-17: `deepseek/deepseek-v4-flash-0731`.
+# Os preços abaixo ainda são os da doc oficial DeepSeek — o OpenRouter pode cobrar
+# diferente (markup de plataforma); não reverificados nesta troca.
+#
 # Model ID e preços VERIFICADOS ao vivo na doc oficial em 2026-08-04
 # (https://api-docs.deepseek.com/quick_start/pricing/), não copiados de memória:
 #   MODEL VERSION: DeepSeek-V4-Flash-0731 · BASE URL: https://api.deepseek.com (OpenAI-compat)
@@ -34,8 +42,8 @@
 tiers:
   1:
     tarefa: triagem
-    provider: deepseek
-    model: deepseek-v4-flash
+    provider: openrouter
+    model: deepseek/deepseek-v4-flash-0731
     mode: TOOLS
     prompt: tier1_triagem.jinja
     max_retries: 2
@@ -46,8 +54,8 @@ tiers:
 
   2:
     tarefa: extracao
-    provider: deepseek
-    model: deepseek-v4-flash
+    provider: openrouter
+    model: deepseek/deepseek-v4-flash-0731
     mode: TOOLS
     prompt: tier2_extracao.jinja
     max_retries: 2
@@ -62,8 +70,8 @@ tiers:
     # o prompt carrega a distinção teórica completa (estrutural/associativo/
     # institucional/societal × mobiliza/constrói/converte), não só os rótulos.
     tarefa: codificacao_pra_camada_b
-    provider: deepseek
-    model: deepseek-v4-flash
+    provider: openrouter
+    model: deepseek/deepseek-v4-flash-0731
     mode: TOOLS
     prompt: camada_b.jinja
     max_retries: 2
@@ -78,8 +86,8 @@ tiers:
     # com escopo global, o cache-hit da DeepSeek (0,0028 vs. 0,14 USD/M — 50x) deixa de
     # ser boa prática e vira o principal lever de custo do subsistema inteiro.
     tarefa: sorter_descoberta
-    provider: deepseek
-    model: deepseek-v4-flash
+    provider: openrouter
+    model: deepseek/deepseek-v4-flash-0731
     mode: TOOLS
     prompt: sorter.jinja
     max_retries: 2
@@ -95,8 +103,8 @@ tiers:
     # campaign/link.py (evidencia_coordenacao) + o resumo de cada evento do grupo, não
     # o texto de um documento isolado.
     tarefa: codificacao_pra_camada_c
-    provider: deepseek
-    model: deepseek-v4-flash
+    provider: openrouter
+    model: deepseek/deepseek-v4-flash-0731
     mode: TOOLS
     prompt: camada_c.jinja
     max_retries: 2
@@ -110,8 +118,8 @@ tiers:
     # confirma que a chave colada funciona, com latência real, antes de gravá-la em
     # .env. Prompt de uma linha, sem few-shot: o único propósito é a chamada em si.
     tarefa: teste_conexao
-    provider: deepseek
-    model: deepseek-v4-flash
+    provider: openrouter
+    model: deepseek/deepseek-v4-flash-0731
     mode: TOOLS
     prompt: teste_conexao.jinja
     max_retries: 1

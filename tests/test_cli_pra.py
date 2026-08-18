@@ -1,5 +1,5 @@
 """Ponta a ponta de `process --stage pra_b`/`pra_c`: chama as funções que o comando do
-CLI de fato executa, com o DeepSeek mockado via respx (nenhum teste gasta chave real —
+CLI de fato executa, com o OpenRouter mockado via respx (nenhum teste gasta chave real —
 mesma disciplina de tests/test_tier1_rss.py). Verifica que as linhas de `codificacao`
 aparecem exatamente como a UI de revisão as lê (repo.codificacoes_de_evento/campanha) —
 é o teste que faltava acima de test_pra_schemas.py/test_repo_pra.py, que cobrem as
@@ -29,7 +29,7 @@ def _agora() -> str:
 def db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     caminho = tmp_path / "pra.db"
     monkeypatch.setenv("SYNDITRACKER_DB_PATH", str(caminho))
-    monkeypatch.setenv("SYNDITRACKER_DEEPSEEK_API_KEY", "chave-de-teste")
+    monkeypatch.setenv("SYNDITRACKER_OPENROUTER_API_KEY", "chave-de-teste")
     conn = connect(caminho)
     apply_migrations(conn)
     conn.close()
@@ -81,7 +81,7 @@ def test_process_pra_b_insere_codificacao_visivel_na_ui(
     conn.commit()
     conn.close()
 
-    respx_mock.post("https://api.deepseek.com/chat/completions").mock(
+    respx_mock.post("https://openrouter.ai/api/v1/chat/completions").mock(
         return_value=_resposta_tool_call(
             "CodificacaoCamadaBComCodebook",
             {
@@ -103,7 +103,7 @@ def test_process_pra_b_insere_codificacao_visivel_na_ui(
     assert codificacoes[0].valor == "estrutural"
     assert codificacoes[0].modo == "mobiliza"
     assert codificacoes[0].subdimensao == "workplace_bargaining"
-    assert codificacoes[0].codificador_id.startswith("pipeline:deepseek/")
+    assert codificacoes[0].codificador_id.startswith("pipeline:openrouter/")
     assert codificacoes[0].codificador_tipo == "llm"
     assert len(codificacoes[0].spans) == 1
     conn.close()
@@ -146,7 +146,7 @@ def test_process_pra_c_insere_apenas_capacidades_presentes(
     from synditracker.coding.codebook import load_codebook
 
     codebook = load_codebook(get_settings().codebook_path)
-    respx_mock.post("https://api.deepseek.com/chat/completions").mock(
+    respx_mock.post("https://openrouter.ai/api/v1/chat/completions").mock(
         return_value=_resposta_tool_call(
             "CodificacaoCamadaCComCodebook",
             {
@@ -173,7 +173,10 @@ def test_process_pra_b_sem_chave_nao_toca_rede(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("SYNDITRACKER_DB_PATH", str(tmp_path / "sem_chave.db"))
-    monkeypatch.delenv("SYNDITRACKER_DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.delenv("SYNDITRACKER_OPENROUTER_API_KEY", raising=False)
+    # Alias sem prefixo (settings.py) — precisa cair também, senão uma máquina de dev
+    # com OPENROUTER_API_KEY setada globalmente vaza pra este teste de isolamento.
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     conn = connect(tmp_path / "sem_chave.db")
     apply_migrations(conn)
     conn.close()

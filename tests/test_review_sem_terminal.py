@@ -27,8 +27,11 @@ def settings(tmp_path: Path) -> Settings:
     # env_path isolado em tmp_path — sem isso, test_salvar_chave_* gravaria por cima
     # do .env real do repositório (descoberto rodando a suíte antes deste fixture
     # existir; ver o comentário em Settings.env_path).
+    # openrouter_api_key=None explícito — sem isso, uma máquina de dev com
+    # OPENROUTER_API_KEY setada globalmente vazaria pro teste "sem chave".
     return Settings(
-        config_dir=base.config_dir, db_path=tmp_path / "test.db", env_path=tmp_path / ".env"
+        config_dir=base.config_dir, db_path=tmp_path / "test.db", env_path=tmp_path / ".env",
+        openrouter_api_key=None,
     )
 
 
@@ -51,7 +54,7 @@ def test_inicio_mostra_semaforo_de_atencao_sem_chave(client: TestClient) -> None
 def test_inicio_com_chave_e_fonte_mostra_tudo_pronto(
     client: TestClient, settings: Settings
 ) -> None:
-    settings.deepseek_api_key = "chave-de-teste"
+    settings.openrouter_api_key = "chave-de-teste"
     r = client.get("/")
     assert r.status_code == 200
     assert "Tudo pronto para buscar" in r.text
@@ -101,7 +104,7 @@ def _resposta_conexao_ok() -> httpx.Response:
 def test_testar_chave_sucesso_nao_grava_nada_ainda(
     client: TestClient, respx_mock: object
 ) -> None:
-    respx_mock.post("https://api.deepseek.com/chat/completions").mock(
+    respx_mock.post("https://openrouter.ai/api/v1/chat/completions").mock(
         return_value=_resposta_conexao_ok()
     )
     r = client.post("/comecar/testar-chave", data={"chave": "sk-teste-123"})
@@ -112,7 +115,7 @@ def test_testar_chave_sucesso_nao_grava_nada_ainda(
 def test_testar_chave_falha_mostra_mensagem_amigavel(
     client: TestClient, respx_mock: object
 ) -> None:
-    respx_mock.post("https://api.deepseek.com/chat/completions").mock(
+    respx_mock.post("https://openrouter.ai/api/v1/chat/completions").mock(
         return_value=httpx.Response(
             401, json={"error": {"message": "Authentication Fails", "type": "authentication_error"}}
         )
@@ -138,7 +141,7 @@ def test_salvar_chave_grava_no_env_e_redireciona(
     assert r.status_code == 303
     assert r.headers["location"] == "/comecar/3"
     assert settings.env_path.read_text(encoding="utf-8").strip() == (
-        "SYNDITRACKER_DEEPSEEK_API_KEY=sk-nova-chave"
+        "SYNDITRACKER_OPENROUTER_API_KEY=sk-nova-chave"
     )
 
 
@@ -161,7 +164,7 @@ def test_salvar_chave_proximo_config_permitido(client: TestClient) -> None:
 
 
 def test_config_home_mostra_chave_mascarada(client: TestClient, settings: Settings) -> None:
-    settings.deepseek_api_key = "sk-1234567890abcdef"
+    settings.openrouter_api_key = "sk-1234567890abcdef"
     r = client.get("/config")
     assert r.status_code == 200
     assert "cdef" in r.text

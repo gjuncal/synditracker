@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -30,6 +30,12 @@ class Settings(BaseSettings):
 
     anthropic_api_key: str | None = None
     deepseek_api_key: str | None = None
+    # Aceita a variável sem o prefixo do projeto — usuário já tem OPENROUTER_API_KEY
+    # setada globalmente na máquina, não faz sentido duplicar em SYNDITRACKER_*.
+    openrouter_api_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("SYNDITRACKER_OPENROUTER_API_KEY", "OPENROUTER_API_KEY"),
+    )
 
     review_host: str = "127.0.0.1"
     review_port: int = 8420

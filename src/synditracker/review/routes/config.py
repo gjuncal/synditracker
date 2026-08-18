@@ -27,7 +27,7 @@ def config_home(request: Request, conn: sqlite3.Connection = Depends(get_conn)) 
         request,
         "config.html",
         {
-            "chave_mascarada": valor_mascarado(settings.deepseek_api_key),
+            "chave_mascarada": valor_mascarado(settings.openrouter_api_key),
             "orcamento_mensal_usd": config_ui.orcamento_mensal_usd,
             "gasto_mes_atual": repo.gasto_mes_atual(conn),
             "modo_avancado_ligado": config_ui.modo_avancado,

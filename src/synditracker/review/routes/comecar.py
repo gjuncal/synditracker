@@ -42,7 +42,7 @@ def passo(request: Request, passo: int) -> HTMLResponse:
         "comecar.html",
         {
             "passo": passo,
-            "tem_chave": bool(settings.deepseek_api_key),
+            "tem_chave": bool(settings.openrouter_api_key),
             "data_dir": str(settings.data_dir),
             "job": job if job is not None and job.titulo == setup.TITULO else None,
         },
@@ -101,8 +101,8 @@ def salvar_chave(
     settings: Settings = request.app.state.settings
     chave = chave.strip()
     if chave:
-        definir_variavel(settings.env_path, "SYNDITRACKER_DEEPSEEK_API_KEY", chave)
-        settings.deepseek_api_key = chave  # efetivo já nesta mesma execução do processo
+        definir_variavel(settings.env_path, "SYNDITRACKER_OPENROUTER_API_KEY", chave)
+        settings.openrouter_api_key = chave  # efetivo já nesta mesma execução do processo
     destino = proximo if proximo in _DESTINOS_PERMITIDOS else "/comecar/3"
     return RedirectResponse(url=destino, status_code=303)
 

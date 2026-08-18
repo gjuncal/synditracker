@@ -27,7 +27,11 @@ def _agora() -> str:
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
     base = get_settings()
-    return Settings(config_dir=base.config_dir, db_path=tmp_path / "test.db")
+    # openrouter_api_key=None explícito — sem isso, uma máquina de dev com
+    # OPENROUTER_API_KEY setada globalmente vazaria pro teste "sem chave".
+    return Settings(
+        config_dir=base.config_dir, db_path=tmp_path / "test.db", openrouter_api_key=None
+    )
 
 
 def _inserir_fonte(conn: sqlite3.Connection, slug: str = "fonte-teste") -> int:
@@ -145,7 +149,7 @@ class TestRodarTier1:
     def test_sem_chave_levanta_estagio_error_com_codigo_chave_ausente(
         self, migrated_conn: sqlite3.Connection, settings: Settings
     ) -> None:
-        assert settings.deepseek_api_key is None
+        assert settings.openrouter_api_key is None
         with pytest.raises(stages.EstagioError) as exc_info:
             stages.rodar_tier1(migrated_conn, settings)
         assert exc_info.value.codigo == "chave_ausente"
@@ -154,7 +158,7 @@ class TestRodarTier1:
         self, migrated_conn: sqlite3.Connection, settings: Settings, respx_mock: object,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        monkeypatch.setattr(settings, "deepseek_api_key", "chave-de-teste")
+        monkeypatch.setattr(settings, "openrouter_api_key", "chave-de-teste")
         fonte_id = _inserir_fonte(migrated_conn)
         doc_id = _inserir_documento_tier0(
             migrated_conn, fonte_id, url="https://exemplo.org/1", texto="Amazon greve"
@@ -174,14 +178,14 @@ class TestRodarTier1:
         self, migrated_conn: sqlite3.Connection, settings: Settings, respx_mock: object,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        monkeypatch.setattr(settings, "deepseek_api_key", "chave-de-teste")
+        monkeypatch.setattr(settings, "openrouter_api_key", "chave-de-teste")
         fonte_id = _inserir_fonte(migrated_conn)
         doc_id = _inserir_documento_tier0(
             migrated_conn, fonte_id, url="https://exemplo.org/1", texto="Amazon greve"
         )
         migrated_conn.execute("UPDATE documento SET tier0_passou = 1 WHERE id = ?", (doc_id,))
 
-        respx_mock.post("https://api.deepseek.com/chat/completions").mock(
+        respx_mock.post("https://openrouter.ai/api/v1/chat/completions").mock(
             return_value=_resposta_triagem(prompt_tokens=100, completion_tokens=20)
         )
 

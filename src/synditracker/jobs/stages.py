@@ -336,7 +336,7 @@ def rodar_tier1(
     progress: ProgressCB = _sem_progresso,
     cancel: threading.Event = SEM_CANCELAMENTO,
 ) -> ResultadoTier1:
-    if not settings.deepseek_api_key:
+    if not settings.openrouter_api_key:
         raise EstagioError(
             "Nenhuma chave de acesso configurada para o serviço de leitura.",
             codigo="chave_ausente",
@@ -372,7 +372,7 @@ def rodar_tier1(
         try:
             resultado = extract(
                 TriagemResultado, contexto, tier1, prompt_nome=tier1.prompt,
-                prompts_dir=settings.prompts_dir, api_key=settings.deepseek_api_key,
+                prompts_dir=settings.prompts_dir, api_key=settings.openrouter_api_key,
                 max_retries=tier1.max_retries,
             )
         except (LLMError, PromptError) as exc:
@@ -438,7 +438,7 @@ def rodar_tier2(
     progress: ProgressCB = _sem_progresso,
     cancel: threading.Event = SEM_CANCELAMENTO,
 ) -> ResultadoTier2:
-    if not settings.deepseek_api_key:
+    if not settings.openrouter_api_key:
         raise EstagioError(
             "Nenhuma chave de acesso configurada para o serviço de leitura.",
             codigo="chave_ausente",
@@ -490,7 +490,7 @@ def rodar_tier2(
         try:
             resultado = extract(
                 ExtracaoEvento, contexto, tier2, prompt_nome=tier2.prompt,
-                prompts_dir=settings.prompts_dir, api_key=settings.deepseek_api_key,
+                prompts_dir=settings.prompts_dir, api_key=settings.openrouter_api_key,
                 max_retries=tier2.max_retries,
             )
         except (LLMError, PromptError) as exc:
@@ -715,7 +715,7 @@ def rodar_pra_b(
     progress: ProgressCB = _sem_progresso,
     cancel: threading.Event = SEM_CANCELAMENTO,
 ) -> ResultadoPraB:
-    if not settings.deepseek_api_key:
+    if not settings.openrouter_api_key:
         raise EstagioError(
             "Nenhuma chave de acesso configurada para o serviço de leitura.",
             codigo="chave_ausente",
@@ -760,7 +760,7 @@ def rodar_pra_b(
                 atores=[{"nome": nome, "nivel": nivel} for nome, nivel in evento.atores],
                 paises=list(evento.paises), texto=evento.texto, alvo=tier3,
                 prompt_nome=tier3.prompt, prompts_dir=settings.prompts_dir,
-                api_key=settings.deepseek_api_key, max_retries=tier3.max_retries,
+                api_key=settings.openrouter_api_key, max_retries=tier3.max_retries,
             )
         except (LLMError, PromptError) as exc:
             falha += 1
@@ -835,7 +835,7 @@ def rodar_pra_c(
     progress: ProgressCB = _sem_progresso,
     cancel: threading.Event = SEM_CANCELAMENTO,
 ) -> ResultadoPraC:
-    if not settings.deepseek_api_key:
+    if not settings.openrouter_api_key:
         raise EstagioError(
             "Nenhuma chave de acesso configurada para o serviço de leitura.",
             codigo="chave_ausente",
@@ -879,7 +879,7 @@ def rodar_pra_c(
                 codebook=codebook, alvo_descricao=campanha.alvo_descricao,
                 paises=list(campanha.paises), evidencia_coordenacao=campanha.evidencia_coordenacao,
                 eventos_resumo=campanha.eventos_resumo, alvo=tier5, prompt_nome=tier5.prompt,
-                prompts_dir=settings.prompts_dir, api_key=settings.deepseek_api_key,
+                prompts_dir=settings.prompts_dir, api_key=settings.openrouter_api_key,
                 max_retries=tier5.max_retries,
             )
         except (LLMError, PromptError) as exc:
