@@ -1,0 +1,34 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+
+.venv/
+venv/
+
+.env
+data/
+export/
+*.db
+*.db-wal
+*.db-shm
+
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+.vscode/
+.idea/
+
+# Documentos internos de desenvolvimento — não fazem parte do produto entregue,
+# ficam só no ambiente local de trabalho.
+/CLAUDE.md
+/DESIGN.md
+/IMPLEMENTATION_PLAN.md
+/DASHBOARD.md
+/PRECOLETA.md
+/IMPLEMENTACAO_DESCOBERTA.md

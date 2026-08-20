@@ -1,0 +1,38 @@
+{
+  "id": "2025-11-au-ato-nacional",
+  "documento_texto": "The SDA, TWU and MEAA unions held a national rally in Australia during the Make Amazon Pay Day of action, 28 November to 1 December 2025.",
+  "documento_titulo": "Ato nacional de sindicatos australianos",
+  "documento_idioma": "en",
+  "fonte_url": "https://uniglobalunion.org/news/make-amazon-pay-day-2025/",
+  "fonte_publisher": "UNI Global Union",
+  "data_publicacao": "2025-11-26",
+  "tier1_esperado": true,
+  "tier2_esperado": {
+    "tipo_repertorio": "campanha_denuncia",
+    "data_evento": "2025-11-28",
+    "paises": [
+      "AU"
+    ],
+    "organizacoes_atores": [
+      {
+        "nome": "SDA",
+        "nivel": "nacional"
+      },
+      {
+        "nome": "TWU",
+        "nivel": "nacional"
+      },
+      {
+        "nome": "MEAA",
+        "nivel": "nacional"
+      }
+    ],
+    "empresas_alvo": [
+      "Amazon"
+    ],
+    "resumo": "Ato nacional de SDA, TWU e MEAA na Austrália, Make Amazon Pay Day 2025.",
+    "spans_evidencia": [],
+    "confianca": 1.0
+  },
+  "notas_verificacao": null
+}

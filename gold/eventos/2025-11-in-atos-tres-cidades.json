@@ -1,0 +1,36 @@
+{
+  "id": "2025-11-in-atos-tres-cidades",
+  "documento_texto": "Campaigners held rallies in New Delhi, Kolkata, Mumbai and more than 20 other Indian cities during the Make Amazon Pay Day of action, 28 November to 1 December 2025. Amazon worker Neha Singh said of working conditions: 'Even if we fainted, we couldn't take a day off.'",
+  "documento_titulo": "Atos em Nova Délhi, Calcutá e Mumbai",
+  "documento_idioma": "en",
+  "fonte_url": "https://uniglobalunion.org/news/make-amazon-pay-day-2025/",
+  "fonte_publisher": "UNI Global Union",
+  "data_publicacao": "2025-11-26",
+  "tier1_esperado": true,
+  "tier2_esperado": {
+    "tipo_repertorio": "campanha_denuncia",
+    "data_evento": "2025-11-28",
+    "paises": [
+      "IN"
+    ],
+    "organizacoes_atores": [
+      {
+        "nome": "Amazon Global Union Alliance",
+        "nivel": "internacional"
+      }
+    ],
+    "empresas_alvo": [
+      "Amazon"
+    ],
+    "resumo": "Atos em Nova Délhi, Calcutá, Mumbai e 20+ outras cidades indianas, Make Amazon Pay Day 2025 — trabalhadora relata condições extremas de ritmo.",
+    "spans_evidencia": [
+      {
+        "texto": "Even if we fainted, we couldn't take a day off",
+        "inicio": 220,
+        "fim": 266
+      }
+    ],
+    "confianca": 1.0
+  },
+  "notas_verificacao": null
+}

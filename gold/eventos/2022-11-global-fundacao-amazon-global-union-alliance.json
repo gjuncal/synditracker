@@ -1,0 +1,42 @@
+{
+  "id": "2022-11-global-fundacao-amazon-global-union-alliance",
+  "documento_texto": "UNI Global Union and the Progressive International announced the launch of the Amazon Global Union Alliance, a coalition of more than 80 unions and civil society organisations — including Greenpeace, 350.org, the Tax Justice Network and Amazon Workers International — committed to coordinated pressure on Amazon over pay, union rights, taxation and environmental impact. The announcement previewed a first global day of action, branded Make Amazon Pay, planned for Black Friday, 25 November 2022, in roughly 30 countries. 'On Black Friday, unions, civil society and progressive elected officials will stand shoulder to shoulder in a massive global day of action to denounce Amazon's despicable multimillion dollar campaigns to kill worker-led union efforts,' said UNI Global Union General Secretary Christy Hoffman. Nazma Akhter, president of the Sommilito Garments Sramik Federation in Bangladesh, said garment workers 'toil to swell Amazon's coffers often without any recognition that we are even Amazon workers.'",
+  "documento_titulo": "UNI Global Union e Progressive International lançam a Amazon Global Union Alliance",
+  "documento_idioma": "en",
+  "fonte_url": "https://uniglobalunion.org/news/amazonalliance/",
+  "fonte_publisher": "UNI Global Union",
+  "data_publicacao": "2022-11-03",
+  "tier1_esperado": true,
+  "tier2_esperado": {
+    "tipo_repertorio": "criacao_de_rede",
+    "data_evento": "2022-11-03",
+    "paises": [],
+    "organizacoes_atores": [
+      {
+        "nome": "UNI Global Union",
+        "nivel": "internacional"
+      },
+      {
+        "nome": "Progressive International",
+        "nivel": "internacional"
+      },
+      {
+        "nome": "Amazon Workers International",
+        "nivel": "internacional"
+      }
+    ],
+    "empresas_alvo": [
+      "Amazon"
+    ],
+    "resumo": "Lançamento da Amazon Global Union Alliance por UNI Global Union e Progressive International, coalizão de 80+ organizações, anunciando o primeiro dia global de ação Make Amazon Pay para a Black Friday de 2022.",
+    "spans_evidencia": [
+      {
+        "texto": "toil to swell Amazon's coffers often without any recognition that we are even Amazon workers",
+        "inicio": 921,
+        "fim": 1013
+      }
+    ],
+    "confianca": 1.0
+  },
+  "notas_verificacao": "Evento-âncora — fundação formal da rede que estrutura toda a campanha."
+}

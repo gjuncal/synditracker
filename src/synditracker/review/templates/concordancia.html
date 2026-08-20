@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Concordância{% endblock %}
+{% block content %}
+  <div class="page-head">
+    <div>
+      <h1>Concordância entre codificadores</h1>
+      <p>α de Krippendorff — só é calculável quando ≥1 unidade tem ≥2 codificadores distintos.</p>
+    </div>
+  </div>
+
+  {% macro alpha_card(titulo, resultado, formula) %}
+  <div class="card">
+    <h3>{{ titulo }}</h3>
+    <div class="alpha-card">
+      {% if resultado.alpha is not none %}
+      <div class="alpha-value">{{ "%.3f"|format(resultado.alpha) }}</div>
+      {% else %}
+      <div class="alpha-value na">sem dados</div>
+      {% endif %}
+      <div class="alpha-meta">
+        {{ resultado.n_unidades_multiplas }} de {{ resultado.n_unidades }} unidade(s) com ≥2 codificadores<br />
+        {{ resultado.n_codificadores }} codificador(es) distinto(s) no total · variante <strong>{{ resultado.variante }}</strong>
+      </div>
+    </div>
+    <div class="formula">{{ formula }}</div>
+  </div>
+  {% endmacro %}
+
+  {{ alpha_card("Camada A — repertório (nominal)", resultado_a, "α = 1 − Do/De, distância nominal (concorda/discorda), lib krippendorff — confiabilidade.camada_a.dupla_codificacao_amostra no codebook") }}
+  {{ alpha_card("Camada B — recurso mobilizado (multi-label)", resultado_b, "α = 1 − Do/De, distância de Jaccard entre conjuntos de rótulos {recurso:modo} — variante '" ~ variante ~ "' declarada em codebook.confiabilidade.metrica_alpha") }}
+  {{ alpha_card("Camada C — capacidades de campanha (multi-label)", resultado_c, "α = 1 − Do/De, distância de Jaccard entre conjuntos de capacidades — mesma variante '" ~ variante ~ "', unidade = campanha") }}
+
+  <h2 style="margin: var(--space-5) 0 var(--space-3)">Codificadores registrados</h2>
+  <div class="card">
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>ID</th><th>Tipo</th><th>Rótulo</th></tr></thead>
+        <tbody>
+          {% for cod in codificadores %}
+          <tr>
+            <td class="mono">{{ cod.id }}</td>
+            <td><span class="pill pill--{{ cod.tipo }}">{{ cod.tipo }}</span></td>
+            <td>{{ cod.rotulo }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+{% endblock %}

@@ -1,0 +1,30 @@
+{
+  "id": "2022-11-fr-greve-armazens-cgt",
+  "documento_texto": "French warehouse workers organised by the CGT union went on strike at Amazon facilities on Black Friday, 25 November 2022, as part of the first annual Make Amazon Pay day of action coordinated by UNI Global Union and the Progressive International in around 30 countries.",
+  "documento_titulo": "CGT convoca greve em armazéns da Amazon na França",
+  "documento_idioma": "en",
+  "fonte_url": "https://uniglobalunion.org/news/map22/",
+  "fonte_publisher": "UNI Global Union",
+  "data_publicacao": "2022-11-24",
+  "tier1_esperado": true,
+  "tier2_esperado": {
+    "tipo_repertorio": "greve_total",
+    "data_evento": "2022-11-25",
+    "paises": [
+      "FR"
+    ],
+    "organizacoes_atores": [
+      {
+        "nome": "CGT",
+        "nivel": "nacional"
+      }
+    ],
+    "empresas_alvo": [
+      "Amazon"
+    ],
+    "resumo": "Greve em armazéns da Amazon na França, organizada pela CGT, na Black Friday de 2022.",
+    "spans_evidencia": [],
+    "confianca": 1.0
+  },
+  "notas_verificacao": "Sem citação direta na fonte para esta linha específica — só a tabela país/ação."
+}

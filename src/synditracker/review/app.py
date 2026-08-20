@@ -1,0 +1,75 @@
+"""Monta o app FastAPI da UI de revisão. IMPLEMENTATION_PLAN.md §7 M7.
+
+Servida só em localhost (`synditracker review`, ver settings.review_host/review_port).
+Cada rota abre sua própria conexão sqlite3 via `deps.get_conn` — sem pool, sem estado
+compartilhado entre requisições além do codebook (imutável durante a sessão de revisão).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+
+from synditracker.coding.codebook import load_codebook
+from synditracker.db import repo
+from synditracker.db.connection import connect
+from synditracker.settings import Settings
+
+TEMPLATES_DIR = Path(__file__).parent / "templates"
+STATIC_DIR = Path(__file__).parent / "static"
+
+
+def create_app(settings: Settings, *, codificador_id: str, codificador_rotulo: str) -> FastAPI:
+    codebook = load_codebook(settings.codebook_path)
+
+    conn = connect(settings.resolved_db_path)
+    try:
+        repo.upsert_codificador(conn, id=codificador_id, tipo="humano", rotulo=codificador_rotulo)
+    finally:
+        conn.close()
+
+    templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+    templates.env.globals["codebook"] = codebook
+    templates.env.globals["codificador_id"] = codificador_id
+    templates.env.globals["codificador_rotulo"] = codificador_rotulo
+
+    rotulo_a = {item.id: item.rotulo_pt for item in codebook.camada_a}
+    rotulo_b = {r.id: r.rotulo_pt for r in codebook.camada_b.recursos}
+    rotulo_c = {c.id: c.rotulo_pt for c in codebook.camada_c.capacidades}
+    rotulo_modo = {"mobiliza": "Mobiliza", "constroi": "Constrói", "converte": "Converte"}
+    rotulo_subdim = {
+        (r.id, s.id): s.rotulo_pt for r in codebook.camada_b.recursos for s in r.subdimensoes
+    }
+    templates.env.filters["rotulo_a"] = lambda v: rotulo_a.get(v, v)
+    templates.env.filters["rotulo_b"] = lambda v: rotulo_b.get(v, v)
+    templates.env.filters["rotulo_c"] = lambda v: rotulo_c.get(v, v)
+    templates.env.filters["rotulo_modo"] = lambda v: rotulo_modo.get(v, v)
+    templates.env.globals["rotulo_subdim"] = lambda recurso, sub: rotulo_subdim.get(
+        (recurso, sub), sub
+    )
+
+    app = FastAPI(title="SyndiTracker — Revisão")
+    app.state.settings = settings
+    app.state.codebook = codebook
+    app.state.codificador_id = codificador_id
+    app.state.templates = templates
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+    from synditracker.review.routes import campanhas, concordancia, eventos, fila, fontes, painel
+
+    app.include_router(fila.router)
+    app.include_router(eventos.router)
+    app.include_router(campanhas.router)
+    app.include_router(concordancia.router)
+    app.include_router(fontes.router)
+    app.include_router(painel.router)
+
+    @app.get("/", include_in_schema=False)
+    def raiz(request: Request) -> RedirectResponse:
+        return RedirectResponse(url="/fila")
+
+    return app

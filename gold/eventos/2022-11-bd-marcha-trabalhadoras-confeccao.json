@@ -1,0 +1,36 @@
+{
+  "id": "2022-11-bd-marcha-trabalhadoras-confeccao",
+  "documento_texto": "Garment workers in Bangladesh, organised by the Sommilito Garments Sramik Federation, marched on Black Friday 2022 to demand recognition and fair treatment as part of Amazon's global supply chain, joining the first annual Make Amazon Pay day of action. Federation president Nazma Akhter said garment workers 'toil to swell Amazon's coffers often without any recognition that we are even Amazon workers.'",
+  "documento_titulo": "Trabalhadoras da confecção em Bangladesh marcham contra a Amazon",
+  "documento_idioma": "en",
+  "fonte_url": "https://uniglobalunion.org/news/map22/",
+  "fonte_publisher": "UNI Global Union",
+  "data_publicacao": "2022-11-24",
+  "tier1_esperado": true,
+  "tier2_esperado": {
+    "tipo_repertorio": "campanha_denuncia",
+    "data_evento": "2022-11-25",
+    "paises": [
+      "BD"
+    ],
+    "organizacoes_atores": [
+      {
+        "nome": "Sommilito Garments Sramik Federation",
+        "nivel": "nacional"
+      }
+    ],
+    "empresas_alvo": [
+      "Amazon"
+    ],
+    "resumo": "Marcha de trabalhadoras da confecção em Bangladesh, organizada pela Sommilito Garments Sramik Federation, denunciando invisibilização na cadeia de suprimento da Amazon.",
+    "spans_evidencia": [
+      {
+        "texto": "toil to swell Amazon's coffers often without any recognition that we are even Amazon workers",
+        "inicio": 309,
+        "fim": 401
+      }
+    ],
+    "confianca": 1.0
+  },
+  "notas_verificacao": null
+}

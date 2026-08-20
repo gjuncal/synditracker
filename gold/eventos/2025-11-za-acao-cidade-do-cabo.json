@@ -1,0 +1,30 @@
+{
+  "id": "2025-11-za-acao-cidade-do-cabo",
+  "documento_texto": "Campaigners staged an action at Amazon's Cape Town headquarters, South Africa, during the Make Amazon Pay Day of action, 28 November to 1 December 2025, continuing the campaign against the site built on land considered sacred by local Khoi and San communities.",
+  "documento_titulo": "Ação na sede da Amazon na Cidade do Cabo",
+  "documento_idioma": "en",
+  "fonte_url": "https://uniglobalunion.org/news/make-amazon-pay-day-2025/",
+  "fonte_publisher": "UNI Global Union",
+  "data_publicacao": "2025-11-26",
+  "tier1_esperado": true,
+  "tier2_esperado": {
+    "tipo_repertorio": "coalizao_com_ong",
+    "data_evento": "2025-11-28",
+    "paises": [
+      "ZA"
+    ],
+    "organizacoes_atores": [
+      {
+        "nome": "Amazon Global Union Alliance",
+        "nivel": "internacional"
+      }
+    ],
+    "empresas_alvo": [
+      "Amazon"
+    ],
+    "resumo": "Ação na sede da Amazon na Cidade do Cabo, Make Amazon Pay Day 2025, dando continuidade ao protesto sobre terra sagrada iniciado em 2022.",
+    "spans_evidencia": [],
+    "confianca": 1.0
+  },
+  "notas_verificacao": null
+}

@@ -1,0 +1,27 @@
+<thead>
+  <tr><th>Evento</th><th>Data</th><th>Países</th><th>Ratificado</th></tr>
+</thead>
+<tbody>
+  {% for e in eventos %}
+  <tr>
+    <td><a href="/eventos/{{ e.evento_id }}">{{ e.tipo_repertorio|rotulo_a }}</a></td>
+    <td class="mono">{{ e.data_inicio or "?" }}</td>
+    <td>{{ e.paises|join(", ") }}</td>
+    <td>
+      <form
+        hx-post="/campanhas/{{ campanha_id }}/eventos/{{ e.evento_id }}/toggle"
+        hx-target="#eventos-campanha-lista"
+        hx-swap="innerHTML"
+        hx-trigger="change"
+      >
+        <label class="checkbox">
+          <input type="checkbox" name="ratificado" {{ "checked" if e.ratificado }} />
+        </label>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+  {% if not eventos %}
+  <tr><td colspan="4" class="empty-note">Nenhum evento vinculado.</td></tr>
+  {% endif %}
+</tbody>

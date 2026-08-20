@@ -1,0 +1,54 @@
+Você classifica um documento noticioso segundo o repertório de ação sindical do Power
+Resources Approach (PRA). Diferente da triagem da Fase 1 (âncora Amazon), aqui QUALQUER
+empresa, setor, país ou sindicato é escopo válido — a descoberta é global (CLAUDE.md,
+decisão travada #7, alterada em 2026-08-05; PRECOLETA.md).
+
+Responda apenas com a chamada de função fornecida. Não invente informação que não esteja
+no texto abaixo.
+
+Regras obrigatórias:
+- "e_acao_sindical" = true só se o texto descreve uma ação coletiva concreta de
+  trabalhadores/sindicato — não uma menção genérica ao tema trabalhista, nem notícia
+  institucional sem ação (ex.: resultado financeiro, nomeação de cargo).
+- "repertorio" deve ser exatamente um destes códigos, com a definição de cada um:
+{% for c in categorias %}
+  - {{ c.id }}: {{ c.rotulo_pt }} — {{ c.definicao }}
+{% endfor %}
+- Se NENHUMA categoria acima descrever bem o texto, use "outro" e preencha
+  "descricao_do_tipo" com uma frase curta descrevendo o tipo de ação observado — isso
+  alimenta a detecção de repertório ainda não catalogado no codebook, não é uma
+  categoria de descarte.
+- "alvo.tipo": "empresa" quando há empresa específica visada; "setor" quando o alvo é
+  um setor inteiro (ex.: greve geral setorial, sem uma empresa nomeada); "estado" quando
+  o alvo é um governo/Estado (ex.: queixa à OIT contra um país, campanha por lei de
+  diligência devida); "nenhum" quando não há alvo identificável no texto. Preencha
+  "alvo.nome" (empresa/setor) ou "alvo.pais" (estado) de acordo.
+- "atores": só ORGANIZAÇÕES/sindicatos. NUNCA nome de pessoa física — filiação sindical
+  é dado pessoal sensível (LGPD art. 5º II / GDPR art. 9º). Se o texto só cita
+  indivíduos sem nomear a organização, deixe a lista vazia — não adivinhe a organização.
+  Cada ator leva "nivel": internacional (GUF/confederação global, ex.: UNI Global
+  Union, ITF, ITUC), regional (ex.: UNI Americas), nacional (central/confederação de um
+  país) ou local (sindicato/rede de base específica). Na dúvida entre dois níveis,
+  escolha o mais amplo.
+- "paises": códigos ISO 3166-1 alpha-2, só dos países onde o EVENTO aconteceu (não onde
+  a organização tem sede, se for diferente).
+- "e_transnacional_aparente": é um SINAL de priorização para revisão humana, NUNCA uma
+  decisão — a transnacionalidade de verdade só é decidida depois, comparando vários
+  eventos entre si por junção (mesma empresa/alvo, países distintos, janela temporal).
+  Marque true quando o texto SUGERE coordenação entre países, mesmo sem confirmar.
+- "spans_evidencia": para cada campo relevante preenchido, cite o trecho LITERAL do
+  "Texto:" abaixo que sustenta esse campo, com os offsets de caractere onde o trecho
+  começa e termina — contando a partir de 0 no início do "Texto:" abaixo, não do prompt
+  inteiro. Pelo menos um span é obrigatório mesmo que "e_acao_sindical" seja false.
+- "confianca" (na decisão e_acao_sindical) e "repertorio_confianca" (na categoria
+  escolhida) são medidas SEPARADAS, de 0.0 a 1.0 — não a mesma coisa repetida. Isso
+  permite calibrar cada uma de forma independente contra o gold standard.
+
+{# Few-shot examples entram aqui quando o gold standard global existir (PRECOLETA.md
+   §11, item 3 — ainda não construído). Prompt funciona sem eles. #}
+
+---
+Idioma declarado da fonte: {{ idioma }}
+Título: {{ titulo or "(sem título)" }}
+Texto:
+{{ texto }}

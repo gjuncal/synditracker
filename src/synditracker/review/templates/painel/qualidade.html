@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}Painel — Qualidade{% endblock %}
+{% block content %}
+  <div class="page-head">
+    <div>
+      <h1>Qualidade</h1>
+      <p>Dá para confiar nestes números? Concordância entre codificadores e taxa de erro medida por amostragem.</p>
+    </div>
+  </div>
+
+  {% include "painel/_rodape_proveniencia.html" %}
+
+  {% macro alpha_card(titulo, resultado) %}
+  <div class="card">
+    <h3>{{ titulo }}</h3>
+    <div class="alpha-card">
+      {% if resultado.alpha is not none %}
+      <div class="alpha-value">{{ "%.3f"|format(resultado.alpha) }}</div>
+      {% else %}
+      <div class="alpha-value na">sem dados</div>
+      {% endif %}
+      <div class="alpha-meta">
+        {{ resultado.n_unidades_multiplas }} de {{ resultado.n_unidades }} unidade(s) com ≥2 codificadores ·
+        variante <strong>{{ resultado.variante }}</strong>
+      </div>
+    </div>
+  </div>
+  {% endmacro %}
+
+  <p style="color: var(--text-muted); font-size: 0.85rem; margin-bottom: var(--space-3)">
+    Mesmo cálculo de <a href="/concordancia">/concordancia</a> — os números aqui têm que bater
+    exatamente com os de lá (é o teste de aceite que prova que esta tela não introduziu uma
+    segunda definição da métrica).
+  </p>
+  <div class="painel-grid">
+    {{ alpha_card("Camada A — repertório", resultado_a) }}
+    {{ alpha_card("Camada B — recurso mobilizado", resultado_b) }}
+  </div>
+  <div style="margin-top: var(--space-4)">
+    {{ alpha_card("Camada C — capacidades de campanha", resultado_c) }}
+  </div>
+
+  <h2 style="margin: var(--space-5) 0 var(--space-3)">Taxa de erro por estrato (amostragem de QA)</h2>
+  {% if relatorio_qa.por_estrato %}
+  <div class="card chart-card">
+    <p style="color: var(--text-muted); font-size: 0.82rem">% de erro por estrato (repertório × região × idioma) — barra em destaque quando &gt;10%.</p>
+    {{ grafico_estratos | safe }}
+  </div>
+  <div class="card">
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Estrato</th><th>N amostrado</th><th>Corretos</th><th>Taxa de erro</th><th>IC 95% (Wilson)</th></tr></thead>
+        <tbody>
+          {% for e in relatorio_qa.por_estrato %}
+          <tr>
+            <td class="mono">{{ e.estrato }}</td>
+            <td class="mono">{{ e.n_amostrado }}</td>
+            <td class="mono">{{ e.n_corretos }}</td>
+            <td class="mono">{{ "%.1f"|format(e.taxa_erro * 100) }}%</td>
+            <td class="mono">[{{ "%.1f"|format(e.ic_95[0] * 100) }}%, {{ "%.1f"|format(e.ic_95[1] * 100) }}%]</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% else %}
+  <div class="card"><p class="empty-note">
+    Nenhuma amostra de QA revisada ainda. Fora das verticais de foco, a codificação é de
+    máquina — a defesa metodológica passa a ser esta amostra, não "revisamos tudo"
+    (PRECOLETA.md §8). Até existir amostra, não há taxa de erro para exibir aqui —
+    mostrar um número inventado seria pior que mostrar "sem dados".
+  </p></div>
+  {% endif %}
+{% endblock %}

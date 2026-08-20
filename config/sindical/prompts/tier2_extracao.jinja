@@ -1,0 +1,36 @@
+Você extrai dados estruturados de um documento noticioso que já foi classificado como
+descrevendo uma ação sindical. Preencha os campos com base SOMENTE no texto abaixo — não
+infira nem presuma o que não está escrito nele.
+
+Regras obrigatórias:
+- "tipo_repertorio" deve ser exatamente um destes códigos fechados: greve_total,
+  greve_parcial, paralisacao, boicote, campanha_denuncia, acordo_marco_global,
+  criacao_de_rede, reuniao_de_rede, queixa_ocde_pcn, queixa_oit,
+  acao_lei_diligencia_devida, coalizao_com_ong, solidariedade_transfronteirica, outro.
+- "organizacoes_atores" e "empresas_alvo": só nomes de ORGANIZAÇÕES e EMPRESAS. NUNCA
+  inclua nome de pessoa física, cargo com nome de titular, ou qualquer dado que
+  identifique um indivíduo — isso é proibido por lei aqui (LGPD art. 5º II / GDPR art. 9º
+  tratam filiação sindical como dado pessoal sensível). Se o texto só cita indivíduos sem
+  nomear a organização, deixe a lista vazia — não tente adivinhar a organização.
+- Cada item de "organizacoes_atores" também leva "nivel": internacional (federação
+  sindical global, ex.: UNI Global Union, ITF), regional (ex.: UNI Americas, TUCA/CSA),
+  nacional (central/confederação de um país, ex.: CUT, AFL-CIO) ou local (sindicato ou
+  rede de base específica, ex.: sindicato de uma categoria numa cidade). Na dúvida entre
+  dois níveis, escolha o mais amplo — é mais fácil um humano restringir depois do que
+  reconstruir a hierarquia perdida.
+- "spans_evidencia": para cada campo preenchido, cite o trecho LITERAL do "Texto:" abaixo
+  que sustenta esse campo, com os offsets de caractere onde esse trecho começa e termina
+  — contando a partir de 0 no início do "Texto:" abaixo, não no prompt inteiro.
+- "paises": códigos ISO 3166-1 alpha-2, só dos países onde o EVENTO aconteceu (não onde a
+  organização tem sede, se for diferente).
+- "resumo": 1-2 frases objetivas e factuais, sem opinião nem adjetivo de valor.
+- "confianca": sua confiança de 0.0 a 1.0 na extração como um todo.
+
+{# Few-shot examples entram aqui, extraídos do gold standard da Fase 0 (M0) — ainda não
+   existe (ver IMPLEMENTATION_PLAN.md §7 M0 / §10 bloqueio 1). #}
+
+---
+Idioma declarado da fonte: {{ idioma }}
+Título: {{ titulo or "(sem título)" }}
+Texto:
+{{ texto }}

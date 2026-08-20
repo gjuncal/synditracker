@@ -1,0 +1,30 @@
+{
+  "id": "2025-11-us-cyber-monday-protestos",
+  "documento_texto": "In the United States, campaigners held Cyber Monday protests in six cities, delivered a corporate letter in Seattle and picketed a store in Philadelphia during the Make Amazon Pay Day of action, 28 November to 1 December 2025.",
+  "documento_titulo": "Protestos de Cyber Monday e piquete em loja na Filadélfia",
+  "documento_idioma": "en",
+  "fonte_url": "https://uniglobalunion.org/news/make-amazon-pay-day-2025/",
+  "fonte_publisher": "UNI Global Union",
+  "data_publicacao": "2025-11-26",
+  "tier1_esperado": true,
+  "tier2_esperado": {
+    "tipo_repertorio": "campanha_denuncia",
+    "data_evento": "2025-12-01",
+    "paises": [
+      "US"
+    ],
+    "organizacoes_atores": [
+      {
+        "nome": "Amazon Global Union Alliance",
+        "nivel": "internacional"
+      }
+    ],
+    "empresas_alvo": [
+      "Amazon"
+    ],
+    "resumo": "Protestos de Cyber Monday em 6 cidades dos EUA, entrega de carta corporativa em Seattle e piquete de loja na Filadélfia, Make Amazon Pay Day 2025.",
+    "spans_evidencia": [],
+    "confianca": 1.0
+  },
+  "notas_verificacao": null
+}

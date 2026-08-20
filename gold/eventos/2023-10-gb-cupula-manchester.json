@@ -1,0 +1,52 @@
+{
+  "id": "2023-10-gb-cupula-manchester",
+  "documento_texto": "The Make Amazon Pay coalition held an international summit on 27-28 October 2023 at the Mechanics' Institute in Manchester, United Kingdom — the building where the Trades Union Congress was founded in 1868. Delegates from more than 80 organisations and 20 countries attended, including the UK's TUC and Unite the Union, the US's RWDSU, and Bangladesh's Sommilito Garments Sramik Federation, alongside political figures such as Spanish Labour Minister Yolanda Díaz and US Senator Bernie Sanders. Participants shared strategy on Amazon's labour, environmental and tax practices, building on recent wins such as US warehouse-worker protection legislation, Barcelona's Amazon tax and Spain's Riders Law. 'Together we can use our strengths to Make Amazon Pay,' said UNI Global Union General Secretary Christy Hoffman.",
+  "documento_titulo": "Cúpula internacional Make Amazon Pay em Manchester",
+  "documento_idioma": "en",
+  "fonte_url": "https://uniglobalunion.org/news/map-summit/",
+  "fonte_publisher": "UNI Global Union",
+  "data_publicacao": "2023-10-27",
+  "tier1_esperado": true,
+  "tier2_esperado": {
+    "tipo_repertorio": "reuniao_de_rede",
+    "data_evento": "2023-10-27",
+    "paises": [
+      "GB"
+    ],
+    "organizacoes_atores": [
+      {
+        "nome": "UNI Global Union",
+        "nivel": "internacional"
+      },
+      {
+        "nome": "Progressive International",
+        "nivel": "internacional"
+      },
+      {
+        "nome": "Trades Union Congress",
+        "nivel": "nacional"
+      },
+      {
+        "nome": "Unite the Union",
+        "nivel": "nacional"
+      },
+      {
+        "nome": "RWDSU",
+        "nivel": "nacional"
+      }
+    ],
+    "empresas_alvo": [
+      "Amazon"
+    ],
+    "resumo": "Cúpula da coalizão Make Amazon Pay em Manchester, reunindo delegados de 80+ organizações de 20+ países para definir estratégia conjunta.",
+    "spans_evidencia": [
+      {
+        "texto": "Together we can use our strengths to Make Amazon Pay",
+        "inicio": 701,
+        "fim": 753
+      }
+    ],
+    "confianca": 1.0
+  },
+  "notas_verificacao": "Bom candidato de Camada C: articulação (coordenar estratégia entre países) e intermediação."
+}

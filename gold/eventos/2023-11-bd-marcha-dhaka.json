@@ -1,0 +1,30 @@
+{
+  "id": "2023-11-bd-marcha-dhaka",
+  "documento_texto": "Garment workers organised street demonstrations in Dhaka, Bangladesh, on Black Friday, 24 November 2023, as part of the second annual Make Amazon Pay day of action against Amazon's supply-chain practices.",
+  "documento_titulo": "Marcha de trabalhadoras da confecção em Dhaka",
+  "documento_idioma": "en",
+  "fonte_url": "https://uniglobalunion.org/news/makeamazonpay2023/",
+  "fonte_publisher": "UNI Global Union",
+  "data_publicacao": "2023-11-24",
+  "tier1_esperado": true,
+  "tier2_esperado": {
+    "tipo_repertorio": "campanha_denuncia",
+    "data_evento": "2023-11-24",
+    "paises": [
+      "BD"
+    ],
+    "organizacoes_atores": [
+      {
+        "nome": "Sommilito Garments Sramik Federation",
+        "nivel": "nacional"
+      }
+    ],
+    "empresas_alvo": [
+      "Amazon"
+    ],
+    "resumo": "Manifestação de trabalhadoras da confecção em Dhaka contra a Amazon, Black Friday de 2023.",
+    "spans_evidencia": [],
+    "confianca": 1.0
+  },
+  "notas_verificacao": null
+}

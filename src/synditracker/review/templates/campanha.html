@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}Campanha #{{ campanha.id }}{% endblock %}
+{% block content %}
+  <div class="page-head">
+    <div>
+      <h1>{{ campanha.nome }}</h1>
+      <p>Campanha #{{ campanha.id }}
+        {% if campanha.alvo_empresa_nome %} · alvo <strong>{{ campanha.alvo_empresa_nome }}</strong>{% endif %}
+        {% if campanha.corpo_coordenador_nome %} · coordenada por <strong>{{ campanha.corpo_coordenador_nome }}</strong>{% endif %}
+      </p>
+    </div>
+    <div style="display:flex; gap: var(--space-2); align-items:center">
+      {% if campanha.e_transnacional is not none %}
+      <span class="pill {{ 'pill--ratificado' if campanha.e_transnacional else 'pill--rejeitado' }}">
+        {{ "transnacional" if campanha.e_transnacional else "não transnacional" }}
+      </span>
+      {% endif %}
+      <span class="pill pill--{{ campanha.status_verificacao }}">{{ campanha.status_verificacao }}</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>Evidência de coordenação</h3>
+    <div class="formula">{{ campanha.evidencia_coordenacao or "—" }}</div>
+  </div>
+
+  <div class="evento-grid" style="margin-top: var(--space-4)">
+    <div>
+      <h2 style="margin-bottom: var(--space-3)">Eventos candidatos ({{ eventos|length }})</h2>
+      <div class="card">
+        <div class="table-wrap">
+          <table id="eventos-campanha-lista">
+            {% include "partials/_eventos_campanha_lista.html" %}
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="card">
+        <h3>Decisão da campanha</h3>
+        <p style="font-size: 0.82rem">Único lugar do sistema que grava <span class="mono">e_transnacional</span> — nunca o pipeline.</p>
+        <form method="post" action="/campanhas/{{ campanha.id }}/ratificar">
+          <label class="checkbox" style="margin-bottom: var(--space-3)">
+            <input type="checkbox" name="e_transnacional" {{ "checked" if campanha.e_transnacional or (campanha.e_transnacional is none and campanha.corpo_coordenador_nome) }} />
+            É transnacional
+          </label>
+          <div class="field-row">
+            <button type="submit" name="acao" value="ratificar" class="btn-primary">Ratificar</button>
+            <button type="submit" name="acao" value="rejeitar" class="btn-danger">Rejeitar</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
+        <h3>Camada C — capacidades</h3>
+        <p style="font-size: 0.82rem">Só existe no nível de campanha — articulação e intermediação carregam o peso analítico do transnacional.</p>
+        <form
+          hx-post="/campanhas/{{ campanha.id }}/camada-c"
+          hx-target="#camada-c-lista"
+          hx-swap="innerHTML"
+          class="field-row"
+        >
+          <div class="field" style="flex: 1">
+            <label for="capacidade">Capacidade</label>
+            <select name="capacidade" id="capacidade">
+              {% for cap in codebook.camada_c.capacidades %}
+              <option value="{{ cap.id }}">{{ cap.rotulo_pt }} ({{ cap.peso_analitico }})</option>
+              {% endfor %}
+            </select>
+          </div>
+          <button type="submit">Adicionar</button>
+        </form>
+        <div id="camada-c-lista" style="margin-top: var(--space-3)">
+          {% set campanha_id = campanha.id %}
+          {% include "partials/_camada_c_lista.html" %}
+        </div>
+      </div>
+    </div>
+  </div>
+{% endblock %}

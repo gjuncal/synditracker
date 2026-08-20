@@ -1,0 +1,194 @@
+# Gazetteer do filtro Tier 0 — IMPLEMENTATION_PLAN.md §7 M3.
+#
+# ESCOPO DELIBERADAMENTE ESTREITO: só Amazon (CLAUDE.md, decisão travada #7 — "Fase 1 é
+# vertical e estreita: só Amazon. Resistir a ampliar antes de validar"). A lista completa
+# de empresas-alvo por setor (Mercado Livre, Magalu, Santander, Carrefour...) está mapeada
+# em DESIGN.md §10 mas só entra aqui quando a Fase 2 ampliar o escopo setorial — não
+# antecipar.
+#
+# Lógica do filtro (filter/tier0.py): passa quem casa (empresa OU ator) E verbo de ação.
+# Otimizado para RECALL — na dúvida, deixa passar; Tier 1 (LLM barato) filtra de verdade.
+
+version: 1
+escopo: >
+  Fase 1 — só Amazon. Ampliar setor por setor só depois do marco norte
+  (IMPLEMENTATION_PLAN.md §8: reconstruir a Make Amazon Pay 2025 e bater com o gold do M0).
+
+empresas:
+  # Amazon e marcas/subsidiárias — âncora da Fase 1 (DESIGN.md §1, §10)
+  - termo: "Amazon"
+    aliases: ["Amazon.com", "AMZN"]
+  - termo: "Amazon Web Services"
+    aliases: ["AWS"]
+  - termo: "Whole Foods"
+    aliases: ["Whole Foods Market"]
+  - termo: "Amazon Flex"
+  - termo: "Amazon Mechanical Turk"
+    aliases: ["MTurk"]
+  - termo: "Audible"
+  - termo: "Twitch"
+  - termo: "Zappos"
+  - termo: "MGM Studios"
+    aliases: ["MGM"]
+  - termo: "Prime Now"
+  - termo: "Ring"
+  # nota: "Ring" e "MGM" isolados têm risco real de ambiguidade (objeto comum / sigla
+  # genérica) — Tier 0 aceita esse risco porque favorece recall; Tier 1/2 (LLM com
+  # contexto) resolve o falso-positivo. Não remover por causa disso.
+
+sindicatos_atores:
+  # Coalizão Make Amazon Pay / Amazon Global Union Alliance — DESIGN.md §1, §10.
+  # `nivel` adicionado no M5 — usado por resolve/entities.py para semear entidades
+  # canônicas (organizacao.nivel é NOT NULL no banco). Classificação minha, não do
+  # DESIGN.md: GUF/coalizão global = internacional; central nacional = nacional.
+  - termo: "UNI Global Union"
+    aliases: ["UNI Global", "UNI Global Union"]
+    nivel: internacional
+  - termo: "Make Amazon Pay"
+    nivel: internacional
+  - termo: "Amazon Global Union Alliance"
+    nivel: internacional
+  - termo: "Amazon Workers International"
+    aliases: ["AWI"]
+    nivel: internacional
+  - termo: "Progressive International"
+    nivel: internacional
+  - termo: "ver.di"
+    aliases: ["verdi"]
+    nivel: nacional
+  - termo: "Teamsters"
+    aliases: ["International Brotherhood of Teamsters", "IBT"]
+    nivel: nacional
+  # ITF (International Transport Workers' Federation) foi REMOVIDO daqui de propósito
+  # (calibrado no M3, medido contra os 119 docs reais do M2): não há evidência no
+  # DESIGN.md de que o ITF seja ator da coalizão Make Amazon Pay especificamente — e
+  # como o ITF É a publisher de uma das nossas fontes (config/sindical/sources.yaml),
+  # seu próprio nome aparece em quase toda notícia própria, o que inflava o "passa" de
+  # 100 → 31 sem nenhuma relação real com Amazon. Ver notas de calibração no fim do arquivo.
+  # nota: sindicatos/centrais NÃO ligados à campanha Amazon (CUT, Força Sindical, UNI
+  # Americas genérico etc. — DESIGN.md §10) ficam fora até a Fase 2 ampliar o escopo.
+
+verbos_acao:
+  # Vocabulário multilíngue de repertório de ação — espelha a Camada A do codebook
+  # (config/sindical/codebook.yaml). Cobertura: pt, es, en, fr, de, it (CLAUDE.md).
+  pt:
+    - greve
+    - greves
+    - paralisação
+    - paralisacao
+    - paralisa
+    - paralisam
+    - piquete
+    - piquetes
+    - boicote
+    - boicotam
+    - protesto
+    - protestos
+    - protestam
+    - manifestação
+    - manifestacao
+    - manifestações
+    - manifestacoes
+    - denúncia
+    - denuncia
+    - mobilização
+    - mobilizacao
+    - mobiliza
+    - reivindicação
+    - reivindicacao
+    - sindicalização
+    - sindicalizacao
+  es:
+    - huelga
+    - huelgas
+    - paro
+    - paros
+    - piquete
+    - piquetes
+    - boicot
+    - protesta
+    - protestas
+    - protestan
+    - manifestación
+    - manifestacion
+    - denuncia
+    - movilización
+    - movilizacion
+    - sindicalización
+    - sindicalizacion
+  en:
+    - strike
+    - strikes
+    - walkout
+    - walkouts
+    - picket
+    - picketing
+    - boycott
+    - boycotts
+    - protest
+    - protests
+    - rally
+    - rallies
+    - unionize
+    - unionise
+    - unionization
+    - union drive
+    - collective bargaining
+    - work stoppage
+  fr:
+    - grève
+    - greve
+    - grèves
+    - greves
+    - débrayage
+    - debrayage
+    - piquet
+    - boycott
+    - manifestation
+    - manifestations
+    - protestation
+    - syndicalisation
+  de:
+    - streik
+    - streiks
+    - arbeitsniederlegung
+    - boykott
+    - protest
+    - proteste
+    - kundgebung
+    - gewerkschaft
+  it:
+    - sciopero
+    - scioperi
+    - picchetto
+    - boicottaggio
+    - protesta
+    - proteste
+    - manifestazione
+    - sindacalizzazione
+
+# ─────────── Notas de calibração (M3, medido contra os 119 docs reais ingeridos no M2) ───────────
+# Rodada 1 (com "ITF" na lista de atores): 100/100 docs da fonte "itf" passavam — o nome
+# da própria publisher aparecendo em quase toda notícia própria inflava o sinal sem
+# nenhuma relação com Amazon. Descarte geral: 71,4% (abaixo da faixa-alvo de 80-90% do
+# plano — problema oposto: passava gente demais). ITF removido da lista de atores.
+#
+# Rodada 2 (ITF removido): descarte geral = 95,0% (6/119 passaram) — ACIMA da faixa-alvo
+# de 80-90%. Investigado: 5 dos 6 que passaram (todos exceto o item real da Amazon Itália
+# achado no M2) só passam por causa de "UNI Global"/"UNI Global Union" — GUF multi-setorial
+# citada em comunicados conjuntos de várias federações, sem relação com a Amazon
+# especificamente. DECISÃO: mantive "UNI Global Union" no gazetteer mesmo assim — ao
+# contrário do ITF (que era bug: nome da própria fonte), UNI Global é genuinamente a
+# coordenadora da Amazon Global Union Alliance (DESIGN.md §1/§10) e cobertura real da
+# Make Amazon Pay provavelmente cita "UNI Global" pelo nome. Tier 0 é desenhado para
+# favorecer recall sobre precisão (IMPLEMENTATION_PLAN.md §5) — um falso positivo aqui
+# custa uma chamada barata no Tier 1; um falso negativo é irrecuperável.
+#
+# CONSEQUÊNCIA HONESTA: a faixa "80-90% de descarte" do plano era uma estimativa a
+# priori (DESIGN.md §4, "~85% descartado") calibrada para um gazetteer de MUITAS
+# empresas-alvo escaneando notícia geral — não para um gazetteer propositalmente restrito
+# a uma única empresa (CLAUDE.md, decisão #7) rodando sobre fontes de cobertura sindical
+# GERAL (não pré-filtradas para Amazon). 95% de descarte aqui não é necessariamente
+# "gazetteer mal calibrado" — pode ser o resultado esperado dessa combinação. **Recall
+# real só é mensurável contra o gold standard da Fase 0 (ainda não existe — ver M0).
+# Não tratar este número como validado até lá.**

@@ -1,0 +1,25 @@
+{
+  "id": "2023-11-es-greve-armazem",
+  "documento_texto": "Amazon warehouse workers in Spain went on strike on Black Friday, 24 November 2023, part of the second annual Make Amazon Pay day of action.",
+  "documento_titulo": "Greve em armazém da Amazon na Espanha",
+  "documento_idioma": "en",
+  "fonte_url": "https://uniglobalunion.org/news/makeamazonpay2023/",
+  "fonte_publisher": "UNI Global Union",
+  "data_publicacao": "2023-11-24",
+  "tier1_esperado": true,
+  "tier2_esperado": {
+    "tipo_repertorio": "greve_total",
+    "data_evento": "2023-11-24",
+    "paises": [
+      "ES"
+    ],
+    "organizacoes_atores": [],
+    "empresas_alvo": [
+      "Amazon"
+    ],
+    "resumo": "Greve em armazém da Amazon na Espanha, Black Friday de 2023.",
+    "spans_evidencia": [],
+    "confianca": 1.0
+  },
+  "notas_verificacao": "Sindicato específico não nomeado na fonte lida (candidato: CCOO, ver evento de 2018)."
+}

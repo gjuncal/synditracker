@@ -1,0 +1,286 @@
+# Gazetteer de DESCOBERTA — filtro Tier 0-D da varredura global. PRECOLETA.md §5.6,
+# IMPLEMENTACAO_DESCOBERTA.md §5/§6/§10.
+#
+# Este arquivo é o par largo de config/sindical/gazetteer.yaml (o Tier 0 de sempre,
+# `modo="alvo"`, Amazon-only). Aqui não há lista de empresas — de propósito
+# (PRECOLETA.md §3: "descoberta é ampla; ratificação continua estreita"). A regra que
+# `filter/tier0.py` aplica quando `modo="descoberta"`:
+#
+#     passa quem casa (ATOR SINDICAL ou TERMO GENÉRICO) E VERBO DE AÇÃO
+#
+# Precisão despenca de propósito comparado ao modo="alvo" — é o Tier 0-D (LLM/Sorter
+# filtra de verdade depois, a custo de centavos: ver IMPLEMENTACAO_DESCOBERTA.md §8).
+#
+# `verbos_acao` abaixo é DELIBERADAMENTE o mesmo conteúdo de gazetteer.yaml — repertório
+# de ação (greve/strike/huelga...) não é específico de empresa, então duplicar aqui é
+# mais transparente que inventar um mecanismo de include que não existe em YAML puro e
+# que nenhum outro config deste projeto usa. Se editar um, editar o outro.
+
+version: 1
+escopo: >
+  Descoberta global — qualquer empresa, qualquer setor, qualquer país, qualquer idioma.
+  Alimenta discover/ (a varredura semanal), nunca o Tier 0 da Fase 1 de ratificação
+  humana (esse é gazetteer.yaml, modo="alvo", ainda Amazon-only — CLAUDE.md decisão #7
+  alterada em 2026-08-05: descoberta é ampla, ratificação continua por vertical de foco).
+
+# ─────────── Termos sindicais genéricos — o que substitui "empresa" no modo descoberta ───────────
+# Substantivos que sinalizam "isto é sobre trabalho organizado", sem precisar nomear
+# nenhuma empresa nem ator específico. É o que permite achar o sindicato que ninguém
+# cadastrou ainda. Precisão baixa de propósito — ver cabeçalho.
+termos_genericos:
+  pt:
+    - sindicato
+    - sindical
+    - sindicalista
+    - sindicalistas
+    - trabalhadores
+    - trabalhadoras
+    - categoria profissional
+    - central sindical
+    - convenção coletiva
+    - convencao coletiva
+    - acordo coletivo
+    - negociação coletiva
+    - negociacao coletiva
+    - federação de trabalhadores
+    - confederação sindical
+    - assembleia dos trabalhadores
+  es:
+    - sindicato
+    - sindical
+    - sindicalista
+    - sindicalistas
+    - trabajadores
+    - trabajadoras
+    - central sindical
+    - convenio colectivo
+    - negociación colectiva
+    - negociacion colectiva
+    - federación de trabajadores
+    - confederación sindical
+    - asamblea de trabajadores
+  en:
+    - union
+    - trade union
+    - labor union
+    - labour union
+    - unionist
+    - unionists
+    - workers
+    - collective agreement
+    - collective bargaining agreement
+    - labor federation
+    - labour federation
+    - trade union confederation
+    - workers assembly
+    - shop steward
+  fr:
+    - syndicat
+    - syndical
+    - syndicaliste
+    - syndicalistes
+    - travailleurs
+    - travailleuses
+    - centrale syndicale
+    - convention collective
+    - négociation collective
+    - negociation collective
+    - fédération syndicale
+    - federation syndicale
+    - confédération syndicale
+    - assemblée des travailleurs
+  de:
+    - gewerkschaft
+    - gewerkschaftlich
+    - gewerkschafter
+    - gewerkschafterin
+    - arbeitnehmer
+    - arbeitnehmerinnen
+    - tarifvertrag
+    - tarifverhandlung
+    - betriebsrat
+    - dachverband
+  it:
+    - sindacato
+    - sindacale
+    - sindacalista
+    - sindacalisti
+    - lavoratori
+    - lavoratrici
+    - contratto collettivo
+    - contrattazione collettiva
+    - federazione sindacale
+    - confederazione sindacale
+    - assemblea dei lavoratori
+  zh:
+    - 工会
+    - 工人
+    - 罷工
+    - 罢工
+  ar:
+    - نقابة
+    - عمال
+    - إضراب
+  hi:
+    - मजदूर संघ
+    - ट्रेड यूनियन
+    - हड़ताल
+  bn:
+    - ট্রেড ইউনিয়ন
+    - শ্রমিক
+    - ধর্মঘট
+  id:
+    - serikat pekerja
+    - serikat buruh
+    - mogok kerja
+
+# ─────────── Atores sindicais amplos — GUFs, confederações e centrais além da coalizão Amazon ───────────
+# `nivel` obrigatório (organizacao.nivel é NOT NULL — ver gazetteer.py). A lista de
+# gazetteer.yaml (coalizão Make Amazon Pay) fica de fora daqui de propósito — ela já
+# entra pelo canal "semente do gazetteer" (PRECOLETA.md revisão 2, §4, canal 1); listar
+# de novo aqui seria redundante, não errado. O valor desta lista é o que NÃO está em
+# gazetteer.yaml: os corpos internacionais/regionais que aparecem em cobertura sindical
+# de qualquer setor, qualquer país — a classificação de nível é minha leitura do
+# CLAUDE.md ("internacional (CSI, FSM, GUFs) → regional → nacional → local"), não do
+# DESIGN.md, e deve ser corrigida por quem conhece melhor a estrutura de cada GUF.
+sindicatos_atores:
+  - termo: "International Trade Union Confederation"
+    aliases: ["ITUC", "Confédération Syndicale Internationale", "CSI"]
+    nivel: internacional
+  - termo: "World Federation of Trade Unions"
+    aliases: ["WFTU", "FSM", "Federación Sindical Mundial"]
+    nivel: internacional
+  - termo: "International Transport Workers' Federation"
+    aliases: ["ITF"]
+    nivel: internacional
+  - termo: "IndustriALL Global Union"
+    aliases: ["IndustriALL"]
+    nivel: internacional
+  - termo: "UNI Global Union"
+    aliases: ["UNI Global"]
+    nivel: internacional
+  - termo: "Building and Wood Workers' International"
+    aliases: ["BWI"]
+    nivel: internacional
+  - termo: "International Union of Food, Agricultural, Hotel, Restaurant, Catering, Tobacco and Allied Workers' Associations"
+    aliases: ["IUF"]
+    nivel: internacional
+  - termo: "Public Services International"
+    aliases: ["PSI"]
+    nivel: internacional
+  - termo: "Education International"
+    aliases: ["EI"]
+    nivel: internacional
+  - termo: "International Domestic Workers Federation"
+    aliases: ["IDWF"]
+    nivel: internacional
+  - termo: "International Labour Organization"
+    aliases: ["ILO", "OIT", "Organização Internacional do Trabalho"]
+    nivel: internacional
+  - termo: "UNI Americas"
+    nivel: regional
+  - termo: "ITF Americas"
+    nivel: regional
+  - termo: "Confederación Sindical de Trabajadores y Trabajadoras de las Américas"
+    aliases: ["CSA"]
+    nivel: regional
+  - termo: "European Trade Union Confederation"
+    aliases: ["ETUC"]
+    nivel: regional
+
+verbos_acao:
+  pt:
+    - greve
+    - greves
+    - paralisação
+    - paralisacao
+    - paralisa
+    - paralisam
+    - piquete
+    - piquetes
+    - boicote
+    - boicotam
+    - protesto
+    - protestos
+    - protestam
+    - manifestação
+    - manifestacao
+    - manifestações
+    - manifestacoes
+    - denúncia
+    - denuncia
+    - mobilização
+    - mobilizacao
+    - mobiliza
+    - reivindicação
+    - reivindicacao
+    - sindicalização
+    - sindicalizacao
+  es:
+    - huelga
+    - huelgas
+    - paro
+    - paros
+    - piquete
+    - piquetes
+    - boicot
+    - protesta
+    - protestas
+    - protestan
+    - manifestación
+    - manifestacion
+    - denuncia
+    - movilización
+    - movilizacion
+    - sindicalización
+    - sindicalizacion
+  en:
+    - strike
+    - strikes
+    - walkout
+    - walkouts
+    - picket
+    - picketing
+    - boycott
+    - boycotts
+    - protest
+    - protests
+    - rally
+    - rallies
+    - unionize
+    - unionise
+    - unionization
+    - union drive
+    - collective bargaining
+    - work stoppage
+  fr:
+    - grève
+    - greve
+    - grèves
+    - greves
+    - débrayage
+    - debrayage
+    - piquet
+    - boycott
+    - manifestation
+    - manifestations
+    - protestation
+    - syndicalisation
+  de:
+    - streik
+    - streiks
+    - arbeitsniederlegung
+    - boykott
+    - protest
+    - proteste
+    - kundgebung
+    - gewerkschaft
+  it:
+    - sciopero
+    - scioperi
+    - picchetto
+    - boicottaggio
+    - protesta
+    - proteste
+    - manifestazione
+    - sindacalizzazione

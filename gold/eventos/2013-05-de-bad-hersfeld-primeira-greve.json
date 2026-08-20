@@ -1,0 +1,36 @@
+{
+  "id": "2013-05-de-bad-hersfeld-primeira-greve",
+  "documento_texto": "In May 2013, around 1,100 workers at Amazon's Bad Hersfeld and Leipzig distribution centres in Germany walked out for a full day, the first full-day strike ever recorded at an Amazon facility. Organised by the services union ver.di, the action followed a smaller walkout at Bad Hersfeld in April 2013. Workers picketed the gates carrying banners reading 'Today we fight for RESPECT', demanding Amazon apply the collective wage agreement for the mail-order and retail sector, convert temporary contracts to permanent ones, and end productivity quotas. Verdi has organised recurring strikes at German Amazon warehouses every year since.",
+  "documento_titulo": "Primeira greve de dia inteiro em um centro da Amazon (Alemanha)",
+  "documento_idioma": "en",
+  "fonte_url": "https://jacobin.com/2017/06/amazon-germany-union-strikes-works-councils",
+  "fonte_publisher": "Jacobin",
+  "data_publicacao": null,
+  "tier1_esperado": true,
+  "tier2_esperado": {
+    "tipo_repertorio": "greve_total",
+    "data_evento": "2013-05-14",
+    "paises": [
+      "DE"
+    ],
+    "organizacoes_atores": [
+      {
+        "nome": "ver.di",
+        "nivel": "nacional"
+      }
+    ],
+    "empresas_alvo": [
+      "Amazon"
+    ],
+    "resumo": "Primeira greve de dia inteiro em centros da Amazon, em duas unidades na Alemanha, organizada pelo ver.di por adesão ao acordo coletivo do setor de varejo/correio e fim de metas de produtividade.",
+    "spans_evidencia": [
+      {
+        "texto": "Today we fight for RESPECT",
+        "inicio": 355,
+        "fim": 381
+      }
+    ],
+    "confianca": 1.0
+  },
+  "notas_verificacao": "Detalhes sintetizados a partir de resultados de busca (WebSearch), sem WebFetch dedicado a um único artigo primário de 2013 — corroborado por múltiplas fontes na busca (Jacobin, BuzzFeed News, The Hill, Fox Business), mas recomenda-se checagem direta de um desses artigos antes de tratar como definitivo."
+}

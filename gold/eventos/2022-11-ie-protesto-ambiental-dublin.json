@@ -1,0 +1,30 @@
+{
+  "id": "2022-11-ie-protesto-ambiental-dublin",
+  "documento_texto": "Environmental campaigners staged a protest outside Amazon's Dublin headquarters in Ireland on Black Friday 2022, part of the first annual Make Amazon Pay day of action that combined labour, tax-justice and environmental demands against the company.",
+  "documento_titulo": "Protesto ambiental na sede da Amazon em Dublin",
+  "documento_idioma": "en",
+  "fonte_url": "https://uniglobalunion.org/news/map22/",
+  "fonte_publisher": "UNI Global Union",
+  "data_publicacao": "2022-11-24",
+  "tier1_esperado": true,
+  "tier2_esperado": {
+    "tipo_repertorio": "coalizao_com_ong",
+    "data_evento": "2022-11-25",
+    "paises": [
+      "IE"
+    ],
+    "organizacoes_atores": [
+      {
+        "nome": "Amazon Global Union Alliance",
+        "nivel": "internacional"
+      }
+    ],
+    "empresas_alvo": [
+      "Amazon"
+    ],
+    "resumo": "Protesto de organizações ambientais na sede da Amazon em Dublin, dentro da onda coordenada da Black Friday de 2022.",
+    "spans_evidencia": [],
+    "confianca": 1.0
+  },
+  "notas_verificacao": "Organização ambiental específica não nomeada na fonte lida."
+}

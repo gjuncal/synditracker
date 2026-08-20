@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{% block title %}SyndiTracker{% endblock %} — Revisão</title>
+  <link rel="stylesheet" href="/static/app.css" />
+  <script src="https://unpkg.com/htmx.org@2.0.4" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <nav class="sidebar">
+      <div class="brand">SyndiTracker<small>Revisão &amp; confiabilidade</small></div>
+      <div class="nav">
+        <a href="/fila" class="{{ 'active' if request.url.path == '/fila' or request.url.path.startswith('/eventos') or request.url.path.startswith('/campanhas') else '' }}">Fila de revisão</a>
+        <a href="/concordancia" class="{{ 'active' if request.url.path == '/concordancia' else '' }}">Concordância</a>
+        <a href="/fontes" class="{{ 'active' if request.url.path == '/fontes' else '' }}">Saúde das fontes</a>
+        <a href="/painel" class="{{ 'active' if request.url.path == '/painel' else '' }}">Painel — Pulso</a>
+        <a href="/painel/qualidade" class="{{ 'active' if request.url.path == '/painel/qualidade' else '' }}">Painel — Qualidade</a>
+      </div>
+      <div class="codificador-badge">
+        Codificando como
+        <strong>{{ codificador_id }}</strong>
+        codebook {{ codebook.versao }}
+      </div>
+    </nav>
+    <main>
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+</body>
+</html>

@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+<channel>
+<atom:link href="http://www.labourstart.org/rss/labourstart.xml" rel="self" type="application/rss+xml" />
+<title>LabourStart</title>
+<link>http://www.labourstart.org/</link>
+<description>Syndicated trade union news from around the world.</description>
+<language>en</language>
+<ttl>15</ttl>
+<managingEditor>ericlee@labourstart.org (Eric Lee)</managingEditor>
+<pubDate>Tue, 4 Aug 2026 15:15:08 +0100</pubDate>
+<lastBuildDate>Tue, 4 Aug 2026 15:15:08 +0100</lastBuildDate>
+<image>
+         <title>LabourStart</title>
+         <url>http://www.labourstart.org/images/logo-rss.gif</url>
+         <link>http://www.labourstart.org/</link>
+         <description>LabourStart: Where trade unionists start their day on the net.</description>
+	<width>88</width>
+	<height>31</height>
+</image>      
+
+<item>
+<title>Taiwan: Taidoc: Migrant women workers struggle for justice and dignity at work - Interview with Lennon Wong</title>
+<link>https://www.buzzsprout.com/2313632/episodes/19591971</link>
+<description>LabourStart headline - Source: LabourStart Podcasts</description>
+<guid>https://www.buzzsprout.com/2313632/episodes/19591971</guid>
+<pubDate>Mon, 03 Aug 2026 00:00:00 GMT</pubDate>
+</item><item>
+<title>Global: Mine workers prioritize health and safety</title>
+<link>https://www.industriall-union.org/mineworkers-ratify-mining-safety-convention</link>
+<description>LabourStart headline - Source: IndustriALL</description>
+<guid>https://www.industriall-union.org/mineworkers-ratify-mining-safety-convention</guid>
+<pubDate>Thu, 30 Jul 2026 00:00:00 GMT</pubDate>
+</item><item>
+<title>Australia:  After a decade leading the ACTU, what is the legacy of Sally McManus and Michele O'Neil?</title>
+<link>https://theconversation.com/after-a-decade-leading-the-actu-what-is-the-legacy-of-sally-mcmanus-and-michele-oneil-288492</link>
+<description>LabourStart headline - Source: The Conversation</description>
+<guid>https://theconversation.com/after-a-decade-leading-the-actu-what-is-the-legacy-of-sally-mcmanus-and-michele-oneil-288492</guid>
+<pubDate>Tue, 28 Jul 2026 00:00:00 GMT</pubDate>
+</item><item>
+<title>Italy: Amazon workers in Italy win first national agreement in any country</title>
+<link>https://uniglobalunion.org/news/amazon-workers-in-italy-win-first-national-agreement-in-any-country/</link>
+<description>LabourStart headline - Source: UNI Global Union</description>
+<guid>https://uniglobalunion.org/news/amazon-workers-in-italy-win-first-national-agreement-in-any-country/</guid>
+<pubDate>Fri, 24 Jul 2026 00:00:00 GMT</pubDate>
+</item>
+
+</channel>
+</rss>

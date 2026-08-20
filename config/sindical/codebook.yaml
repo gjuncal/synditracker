@@ -1,0 +1,322 @@
+# Codebook PRA — v0.1.0, primeira versão "de verdade" (M0, IMPLEMENTATION_PLAN.md §7).
+#
+# Substitui o scaffold 0.0.0. Decisão de granularidade (bloqueio §10.1) fechada em
+# 2026-08-04: HÍBRIDA. Ver `confiabilidade.granularidade` no fim do arquivo para a
+# justificativa completa.
+#
+# Base teórica: Power Resources Approach — Wright, E.O. (2000) "Working-Class Power,
+# Capitalist-Class Interests, and Class Compromise", American Journal of Sociology;
+# Schmalz, S., Ludwig, C. & Webster, E. (2018) "Power Resources and Global Capitalism",
+# Global Labour Journal 9(2); Webster, Lambert & Bezuidenhout (2008) "Grounding
+# Globalization". As definições abaixo parafraseiam esses conceitos para o vocabulário
+# de codificação do projeto — não são citação literal.
+#
+# STATUS DOS EXEMPLOS: `exemplos_positivos`/`exemplos_negativos` da Camada A abaixo são
+# ilustrativos — descrevem padrões genéricos e publicamente conhecidos da campanha Make
+# Amazon Pay para orientar a LEITURA do codebook antes de existir gold standard. Eles
+# NÃO são citações com proveniência e devem ser SUBSTITUÍDOS por spans reais, com
+# documento_id e offset, à medida que os 30 eventos de `gold/eventos/*.json` forem
+# codificados à mão — esse é o próximo passo do M0, ainda pendente.
+#
+# Restam três bloqueios do §10 que este arquivo NÃO resolve (não são conteúdo de
+# codebook, são decisões de protocolo de pesquisa): segundo codificador (§10.2),
+# escopo temporal prospectivo vs. backfill (§10.3), licenciamento do dado (§10.4).
+
+versao: "0.1.0"
+granularidade_decidida: true
+
+camada_a: # repertório de ação — enumeração fechada, descritiva, automatizável por LLM
+  - id: greve_total
+    rotulo_pt: "Greve total"
+    definicao: >
+      Paralisação total das atividades por trabalhadores de uma ou mais unidades, por
+      tempo determinado ou indeterminado, com adesão da maioria da força de trabalho do
+      turno ou unidade afetada.
+    exemplos_positivos:
+      - "Trabalhadores de um centro de distribuição suspendem toda a operação do turno;
+        sindicato confirma paralisação completa e piquete no portão."
+      - "Greve indeterminada num armazém, sem nenhuma atividade de separação/embalagem
+        durante o dia, todos os turnos aderindo."
+    exemplos_negativos:
+      - "Assembleia aprova greve, mas a paralisação ainda não começou — é anúncio, não
+        o evento em si; codificar só quando a paralisação de fato ocorrer."
+      - "Redução de ritmo sem parar completamente (ver greve_parcial ou paralisacao)."
+
+  - id: greve_parcial
+    rotulo_pt: "Greve parcial"
+    definicao: >
+      Paralisação restrita a um turno, setor, categoria funcional ou parte da unidade,
+      com o restante da operação seguindo normalmente.
+    exemplos_positivos:
+      - "Turno noturno de um centro de triagem cruza os braços por 4 horas; turno
+        diurno segue operando."
+      - "Só o setor de manutenção para, em protesto por atraso de pagamento de
+        adicional de insalubridade."
+    exemplos_negativos:
+      - "Toda a unidade para por um dia inteiro (ver greve_total)."
+
+  - id: paralisacao
+    rotulo_pt: "Paralisação"
+    definicao: >
+      Interrupção pontual e de curta duração (minutos a poucas horas), geralmente
+      espontânea ou como ato de protesto, sem os requisitos formais de uma greve
+      (aviso prévio, votação em assembleia).
+    exemplos_positivos:
+      - "Trabalhadores interrompem a esteira por 15 minutos em protesto após acidente
+        de trabalho não comunicado à equipe."
+    exemplos_negativos:
+      - "Paralisação de dias sob deliberação formal do sindicato (ver greve_total ou
+        greve_parcial)."
+
+  - id: boicote
+    rotulo_pt: "Campanha de boicote"
+    definicao: >
+      Chamado organizado, público e coordenado por sindicato/rede/aliança para que
+      consumidores ou instituições deixem de comprar produtos/serviços da empresa-alvo,
+      como forma de pressão.
+    exemplos_positivos:
+      - "Aliança sindical pede boicote a compras durante a Black Friday, em coordenação
+        com organizações de consumidores em múltiplos países."
+    exemplos_negativos:
+      - "Reportagem lista más práticas trabalhistas da empresa sem fazer chamado
+        explícito para boicotar (ver campanha_denuncia)."
+
+  - id: campanha_denuncia
+    rotulo_pt: "Campanha de denúncia"
+    definicao: >
+      Ação de naming-and-shaming: divulgação pública e organizada de práticas da
+      empresa-alvo (condições de trabalho, remuneração, meio ambiente, violação de
+      direitos), sem chamado explícito de boicote.
+    exemplos_positivos:
+      - "Federação sindical internacional publica relatório documentando condições de
+        trabalho em centros de distribuição em vários países, distribuído a acionistas
+        e imprensa."
+    exemplos_negativos:
+      - "Chamado explícito para não comprar da empresa (ver boicote)."
+
+  - id: acordo_marco_global
+    rotulo_pt: "Acordo Marco Global"
+    definicao: >
+      Assinatura, renovação ou negociação formal de Acordo Marco Global (Global
+      Framework Agreement) entre uma Federação Sindical Internacional/GUF e a empresa
+      multinacional-alvo.
+    exemplos_positivos:
+      - "Federação sindical internacional anuncia início de negociações formais
+        visando um Acordo Marco Global com a empresa-alvo."
+    exemplos_negativos:
+      - "Sindicato nacional negocia acordo coletivo local com uma única unidade — sem
+        a dimensão de acordo-quadro internacional, não entra nesta categoria."
+
+  - id: criacao_de_rede
+    rotulo_pt: "Criação de rede/aliança sindical"
+    definicao: "Fundação formal de rede, aliança ou coalizão sindical transnacional voltada à empresa-alvo ou ao setor."
+    exemplos_positivos:
+      - "Federação sindical internacional anuncia a fundação de uma aliança sindical
+        global reunindo sindicatos de dezenas de países em torno da mesma empresa-alvo."
+    exemplos_negativos:
+      - "Reunião anual de uma aliança já existente (ver reuniao_de_rede)."
+
+  - id: reuniao_de_rede
+    rotulo_pt: "Reunião de rede/aliança sindical"
+    definicao: "Encontro (presencial ou virtual) de uma rede/aliança sindical transnacional já constituída, sem caracterizar sua fundação."
+    exemplos_positivos:
+      - "Delegados de sindicatos de 15 países se reúnem para definir estratégia
+        conjunta do próximo ciclo de mobilização."
+    exemplos_negativos:
+      - "Anúncio da criação da rede (ver criacao_de_rede)."
+
+  - id: queixa_ocde_pcn
+    rotulo_pt: "Queixa no PCN da OCDE"
+    definicao: >
+      Specific Instance (queixa formal) apresentada a um National Contact Point da
+      OCDE contra a empresa-alvo, alegando violação das Diretrizes da OCDE para
+      Empresas Multinacionais.
+    exemplos_positivos:
+      - "Federação sindical e sindicato nacional apresentam Specific Instance ao PCN
+        de um país-sede, alegando violação do direito à negociação coletiva."
+    exemplos_negativos:
+      - "Queixa apresentada a órgão da OIT (ver queixa_oit)."
+
+  - id: queixa_oit
+    rotulo_pt: "Queixa na OIT"
+    definicao: >
+      Queixa formal apresentada a órgão da Organização Internacional do Trabalho
+      (ex.: Comitê de Liberdade Sindical, reclamação sob art. 24 da Constituição da
+      OIT).
+    exemplos_positivos:
+      - "Central sindical protocola queixa no Comitê de Liberdade Sindical da OIT
+        alegando repressão a organização sindical em centro de distribuição."
+    exemplos_negativos:
+      - "Queixa ao PCN da OCDE (ver queixa_ocde_pcn)."
+
+  - id: acao_lei_diligencia_devida
+    rotulo_pt: "Ação sob lei de diligência devida"
+    definicao: >
+      Ação judicial, administrativa ou notificação formal amparada em lei de devida
+      diligência em cadeias de suprimento/direitos humanos (ex.: LkSG alemã, CSDDD
+      europeia, lei francesa de dever de vigilância).
+    exemplos_positivos:
+      - "ONG e sindicato notificam a empresa-alvo sob lei de devida diligência,
+        exigindo plano de remediação para violações identificadas na cadeia de
+        fornecedores."
+    exemplos_negativos:
+      - "Ação judicial trabalhista comum, sem menção a lei de diligência devida —
+        considerar `outro` ou recategorizar conforme o pedido de fato."
+
+  - id: coalizao_com_ong
+    rotulo_pt: "Coalizão com ONG"
+    definicao: "Ação conjunta formal (declaração conjunta, campanha compartilhada, financiamento conjunto) entre organização sindical e uma ou mais ONGs."
+    exemplos_positivos:
+      - "Coalizão internacional reúne federação sindical, organização de direitos
+        humanos e movimento de justiça econômica em dia de ação coordenado em dezenas
+        de países."
+    exemplos_negativos:
+      - "ONG publica relatório citando dados de um sindicato, sem ação conjunta formal
+        entre as organizações."
+
+  - id: solidariedade_transfronteirica
+    rotulo_pt: "Solidariedade transfronteiriça"
+    definicao: >
+      Ato concreto de apoio direto de trabalhadores/sindicato de um país a uma ação
+      sindical em outro país (ex.: recusa de manuseio de carga desviada, doação a
+      fundo de greve, ato público em frente a escritório/embaixada).
+    exemplos_positivos:
+      - "Portuários em um país se recusam a processar carga redirecionada de um centro
+        em greve em outro país."
+      - "Sindicato organiza ato em frente à sede local da empresa em solidariedade a
+        greve em curso em outro país."
+    exemplos_negativos:
+      - "Nota de solidariedade apenas textual, sem ação concreta correspondente —
+        registrar com confiança baixa ou considerar campanha_denuncia."
+
+  - id: outro
+    rotulo_pt: "Outro"
+    definicao: >
+      Não se encaixa nas categorias acima. Meta do M0: menos de 20% dos eventos do
+      gold standard. Se ultrapassar esse limiar, o codebook está mal calibrado e deve
+      ser revisado antes de prosseguir (IMPLEMENTATION_PLAN.md §7 M0, critério de
+      aceite).
+    exemplos_positivos: []
+    exemplos_negativos: []
+
+camada_b: # recurso de poder mobilizado/construído/convertido — multi-label, humano ratifica
+  modos: [mobiliza, constroi, converte]
+  recursos:
+    - id: estrutural
+      rotulo_pt: "Poder estrutural"
+      definicao: >
+        Poder que decorre da posição do(s) trabalhador(es) no processo produtivo ou no
+        mercado de trabalho — a capacidade de gerar custo/disrupção à empresa pela
+        posição estrutural que ocupam, independentemente de organização formal
+        (Wright 2000).
+      subdimensoes:
+        - id: marketplace_bargaining
+          rotulo_pt: "Poder de barganha de mercado"
+          definicao: >
+            Decorre da escassez relativa de mão de obra ou habilidade: dificuldade da
+            empresa de substituir os trabalhadores no mercado (baixo desemprego no
+            setor, habilidade escassa, rotatividade custosa para o empregador).
+        - id: workplace_bargaining
+          rotulo_pt: "Poder de barganha no local de trabalho"
+          definicao: >
+            Decorre da posição estratégica dentro do processo de produção/circulação:
+            capacidade de interromper um nó crítico da cadeia (ex.: centro de
+            distribuição em operação just-in-time, pico sazonal) e gerar disrupção
+            desproporcional ao número de trabalhadores envolvidos.
+
+    - id: associativo
+      rotulo_pt: "Poder associativo"
+      definicao: >
+        Poder que decorre da organização coletiva dos trabalhadores — sindicatos,
+        redes, comitês — e da qualidade dessa organização, distinto do poder
+        estrutural, que existe independentemente de organização formal (Wright 2000).
+      subdimensoes:
+        - id: eficiencia_organizacional
+          rotulo_pt: "Eficiência organizacional"
+          definicao: "Capacidade estratégica e de liderança da organização — qualidade da tomada de decisão, planejamento e execução de campanhas."
+        - id: recursos_infraestruturais
+          rotulo_pt: "Recursos infraestruturais"
+          definicao: "Recursos materiais disponíveis — quadro de funcionários, orçamento, fundo de greve, estrutura jurídica e de comunicação."
+        - id: participacao
+          rotulo_pt: "Participação"
+          definicao: "Densidade e intensidade do engajamento da base — proporção de membros ativos vs. apenas contribuintes, adesão a mobilizações."
+        - id: coesao
+          rotulo_pt: "Coesão"
+          definicao: "Solidariedade interna e ausência de fragmentação — entre categorias, unidades, nacionalidades ou correntes dentro da mesma organização/rede."
+
+    - id: institucional
+      rotulo_pt: "Poder institucional"
+      definicao: >
+        Poder ancorado em direitos e mecanismos institucionalizados — legislação
+        trabalhista, órgãos tripartites, mecanismos de queixa formal, acordos
+        vinculantes — acionáveis independentemente de mobilização direta (a partir de
+        Streeck 2005).
+      subdimensoes: [] # literatura de referência não subdivide este recurso — mantido único
+
+    - id: societal
+      rotulo_pt: "Poder societal"
+      definicao: >
+        Poder que decorre de alianças e legitimidade construídas fora da relação
+        capital-trabalho direta — na sociedade civil e na esfera pública (Webster,
+        Lambert & Bezuidenhout 2008).
+      subdimensoes:
+        - id: coalizacional
+          rotulo_pt: "Poder coalizacional"
+          definicao: "Alianças formais com outros atores sociais — ONGs, outros sindicatos, movimentos sociais, partidos, organizações religiosas ou comunitárias."
+        - id: discursivo
+          rotulo_pt: "Poder discursivo"
+          definicao: "Capacidade de moldar a narrativa e a opinião pública — campanhas de mídia, enquadramento de responsabilidade corporativa, pressão simbólica (naming-and-shaming)."
+
+camada_c: # capacidades — só faz sentido no nível de Campanha
+  capacidades:
+    - id: articulacao
+      rotulo_pt: "Articulação"
+      definicao: >
+        Capacidade de coordenar ação coletiva através de fronteiras nacionais —
+        sincronizar temporalmente, alinhar demandas e mensagens entre organizações de
+        países diferentes em torno do mesmo alvo. Núcleo analítico do argumento
+        transnacional deste projeto.
+      peso_analitico: alto
+    - id: intermediacao
+      rotulo_pt: "Intermediação"
+      definicao: >
+        Capacidade de reconciliar interesses divergentes entre sindicatos de países
+        diferentes — o problema clássico Norte/Sul do sindicalismo internacional:
+        equilibrar demandas de trabalhadores em contextos econômicos e regulatórios
+        distintos sem que a ação de uns prejudique materialmente os outros.
+      peso_analitico: alto
+    - id: enquadramento
+      rotulo_pt: "Enquadramento (framing)"
+      definicao: >
+        Capacidade de produzir e difundir, entre organizações de diferentes países,
+        um enquadramento discursivo comum sobre a natureza do conflito e a
+        legitimidade das demandas.
+      peso_analitico: medio
+    - id: aprendizado_flexibilidade
+      rotulo_pt: "Aprendizado / flexibilidade organizacional"
+      definicao: "Capacidade de adaptar repertório, estratégia e estrutura organizacional a partir da experiência acumulada em rodadas anteriores de mobilização."
+      peso_analitico: medio
+
+confiabilidade:
+  camada_a:
+    dupla_codificacao_amostra: 0.10
+  camada_b:
+    humano_obrigatorio: true
+  camada_c:
+    humano_obrigatorio: true
+  metrica_alpha:
+    variante: soft_match # decisão explícita — bloqueio §10.2 (nº de codificadores) segue aberto
+  granularidade:
+    decisao: hibrida
+    decidido_em: "2026-08-04"
+    justificativa: >
+      O recurso-base (camada_b.recursos[].id) é sempre obrigatório em toda
+      codificação de Camada B; a subdimensão é um refinamento OPCIONAL, gravado
+      quando o texto permite a precisão, sem ser exigido. Isso preserva o α agregado
+      no nível grosso (sempre calculável, robusto com poucos eventos no MVP) sem
+      descartar a resolução fina onde ela é clara — em especial para distinguir poder
+      estrutural de marketplace vs. workplace bargaining, e poder societal
+      coalizacional vs. discursivo, que é onde a literatura de referência diverge do
+      toolkit simplificado da FES (DESIGN.md §6). Rejeitada a opção de subdimensão
+      sempre obrigatória: custaria confiabilidade entre codificadores sem ganho
+      proporcional dado o volume ainda pequeno de eventos do MVP.

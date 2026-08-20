@@ -1,0 +1,36 @@
+{
+  "id": "2022-11-de-greve-18-armazens",
+  "documento_texto": "As part of the first annual Make Amazon Pay day of action, the German services union ver.di called a strike at 18 Amazon warehouses across the country on Black Friday, 25 November 2022. Workers walked out over pay, arguing Amazon should apply the collective wage agreement for the mail-order and retail sector rather than the lower logistics-sector rate the company uses. UNI Global Union General Secretary Christy Hoffman said the day of action would see 'unions, civil society and progressive elected officials stand shoulder to shoulder' against Amazon.",
+  "documento_titulo": "Ver.di convoca greve em 18 armazéns da Amazon na Alemanha",
+  "documento_idioma": "en",
+  "fonte_url": "https://uniglobalunion.org/news/map22/",
+  "fonte_publisher": "UNI Global Union",
+  "data_publicacao": "2022-11-24",
+  "tier1_esperado": true,
+  "tier2_esperado": {
+    "tipo_repertorio": "greve_total",
+    "data_evento": "2022-11-25",
+    "paises": [
+      "DE"
+    ],
+    "organizacoes_atores": [
+      {
+        "nome": "ver.di",
+        "nivel": "nacional"
+      }
+    ],
+    "empresas_alvo": [
+      "Amazon"
+    ],
+    "resumo": "Ver.di parou 18 armazéns da Amazon na Alemanha na Black Friday de 2022, exigindo o acordo coletivo do setor de varejo/correio.",
+    "spans_evidencia": [
+      {
+        "texto": "unions, civil society and progressive elected officials stand shoulder to shoulder",
+        "inicio": 457,
+        "fim": 539
+      }
+    ],
+    "confianca": 1.0
+  },
+  "notas_verificacao": null
+}

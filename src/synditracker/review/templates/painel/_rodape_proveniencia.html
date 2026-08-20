@@ -1,0 +1,15 @@
+{# Componente obrigatório (DASHBOARD.md §2): todo agregado do painel exibe proveniência
+   e erro medido. Espera `rodape` (painel.metrics.RodapeProveniencia) no contexto. #}
+<div class="rodape-proveniencia">
+  <span class="pill pill--ratificado">{{ rodape.ratificados_humano }} ratificados</span>
+  <span class="pill pill--llm">{{ rodape.propostos_maquina }} propostos (máquina)</span>
+  {% if rodape.novidade %}<span class="pill pill--proposto">{{ rodape.novidade }} novidade</span>{% endif %}
+  {% if rodape.incerto %}<span class="pill pill--rejeitado">{{ rodape.incerto }} incerto</span>{% endif %}
+  <span class="meta">
+    {% if rodape.taxa_erro_medida is not none %}
+      erro medido {{ "%.1f"|format(rodape.taxa_erro_medida * 100) }}% (amostra QA, n={{ rodape.n_amostra_qa }})
+    {% else %}
+      erro medido: sem amostra de QA ainda
+    {% endif %}
+  </span>
+</div>

@@ -1,0 +1,106 @@
+# Roteamento de LLM por tier — IMPLEMENTATION_PLAN.md §4.3.
+#
+# Model ID e preços VERIFICADOS ao vivo na doc oficial em 2026-08-04
+# (https://api-docs.deepseek.com/quick_start/pricing/), não copiados de memória:
+#   MODEL VERSION: DeepSeek-V4-Flash-0731 · BASE URL: https://api.deepseek.com (OpenAI-compat)
+#   Confirma DESIGN.md §9. Os aliases antigos (deepseek-chat/deepseek-reasoner) já não
+#   aparecem na doc — foram descontinuados como o DESIGN.md previu.
+#
+# `mode: TOOLS` — verificado no código-fonte instalado de `instructor` (v1.15.4):
+#   `instructor.v2.auto_client._build_deepseek` usa `Mode.TOOLS` como default para
+#   DeepSeek quando nenhum mode é passado. A doc da DeepSeek confirma suporte a Tool
+#   Calls (✓) nos dois modelos; o "Json Output" nativo da DeepSeek é só
+#   `response_format={"type":"json_object"}` (JSON válido, mas SEM schema embutido) —
+#   TOOLS dá aderência a schema mais forte, então é a escolha certa aqui, não um chute.
+#
+# Sanity check feito em 2026-08-04 (chave inválida de propósito): a chamada completa
+# (URL, nome do modelo, mode) chega a uma resposta 401 REAL da API da DeepSeek — ou
+# seja, a pilha inteira está correta até faltar só a chave de verdade.
+#
+# DECISÃO DO USUÁRIO (2026-08-06): **nenhum provider Anthropic é usado neste projeto.**
+# O custo em execução é considerado alto demais para o volume do pipeline — cascata
+# 100% DeepSeek, sempre. O fallback do Tier 2 e o Tier 3 originais (Anthropic) foram
+# removidos; toda a codificação PRA (Camadas B e C) roda em deepseek-v4-flash, como o
+# resto. Isto bate com a opção "Só V4 Flash: ~US$ 2,30/mês" já mapeada no CLAUDE.md
+# ("Números-chave") contra "~US$ 63/mês" no híbrido com Claude — não é uma exceção
+# nova, é a confirmação do caminho mais barato que já estava documentado.
+#
+# Camadas B e C SEMPRE têm humano na alça antes de contar como codificação final
+# (DESIGN.md §6, "Confiabilidade") — os tiers 3 e 5 abaixo PROPÕEM
+# (codificador_id='pipeline:...'), nunca ratificam. A UI de revisão já mostra qualquer
+# `codificacao` de camada B/C na lista de um evento/campanha, com botão de remover —
+# nenhuma rota nova foi necessária para isso.
+
+tiers:
+  1:
+    tarefa: triagem
+    provider: deepseek
+    model: deepseek-v4-flash
+    mode: TOOLS
+    prompt: tier1_triagem.jinja
+    max_retries: 2
+    preco_usd_por_milhao:
+      input_cache_hit: 0.0028
+      input_cache_miss: 0.14
+      output: 0.28
+
+  2:
+    tarefa: extracao
+    provider: deepseek
+    model: deepseek-v4-flash
+    mode: TOOLS
+    prompt: tier2_extracao.jinja
+    max_retries: 2
+    preco_usd_por_milhao:
+      input_cache_hit: 0.0028
+      input_cache_miss: 0.14
+      output: 0.28
+
+  3:
+    # Camada B (recurso de poder mobilizado/construído/convertido) — proposta por LLM,
+    # nível de EVENTO. DESIGN.md §6: "PRA classifica recursos de atores, não eventos" —
+    # o prompt carrega a distinção teórica completa (estrutural/associativo/
+    # institucional/societal × mobiliza/constrói/converte), não só os rótulos.
+    tarefa: codificacao_pra_camada_b
+    provider: deepseek
+    model: deepseek-v4-flash
+    mode: TOOLS
+    prompt: camada_b.jinja
+    max_retries: 2
+    preco_usd_por_milhao:
+      input_cache_hit: 0.0028
+      input_cache_miss: 0.14
+      output: 0.28
+
+  4:
+    # Sorter da varredura global (M2.7) — IMPLEMENTACAO_DESCOBERTA.md §7.1/§8. Prompt
+    # carrega a taxonomia inteira do codebook no PREFIXO ESTÁVEL (mesma regra §4.4):
+    # com escopo global, o cache-hit da DeepSeek (0,0028 vs. 0,14 USD/M — 50x) deixa de
+    # ser boa prática e vira o principal lever de custo do subsistema inteiro.
+    tarefa: sorter_descoberta
+    provider: deepseek
+    model: deepseek-v4-flash
+    mode: TOOLS
+    prompt: sorter.jinja
+    max_retries: 2
+    preco_usd_por_milhao:
+      input_cache_hit: 0.0028
+      input_cache_miss: 0.14
+      output: 0.28
+
+  5:
+    # Camada C (capacidades — articulação, intermediação, enquadramento, aprendizado/
+    # flexibilidade) — proposta por LLM, nível de CAMPANHA (DESIGN.md §6: "só faz
+    # sentido no nível de Campanha"). Insumo é a evidência agregada de
+    # campaign/link.py (evidencia_coordenacao) + o resumo de cada evento do grupo, não
+    # o texto de um documento isolado.
+    tarefa: codificacao_pra_camada_c
+    provider: deepseek
+    model: deepseek-v4-flash
+    mode: TOOLS
+    prompt: camada_c.jinja
+    max_retries: 2
+    preco_usd_por_milhao:
+      input_cache_hit: 0.0028
+      input_cache_miss: 0.14
+      output: 0.28

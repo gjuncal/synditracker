@@ -1,0 +1,30 @@
+{
+  "id": "2023-11-ca-protesto-aws",
+  "documento_texto": "Campaigners protested outside an Amazon Web Services facility in Canada on Black Friday, 24 November 2023, as part of the second annual Make Amazon Pay day of action.",
+  "documento_titulo": "Protesto em instalação da AWS no Canadá",
+  "documento_idioma": "en",
+  "fonte_url": "https://uniglobalunion.org/news/makeamazonpay2023/",
+  "fonte_publisher": "UNI Global Union",
+  "data_publicacao": "2023-11-24",
+  "tier1_esperado": true,
+  "tier2_esperado": {
+    "tipo_repertorio": "campanha_denuncia",
+    "data_evento": "2023-11-24",
+    "paises": [
+      "CA"
+    ],
+    "organizacoes_atores": [
+      {
+        "nome": "Amazon Global Union Alliance",
+        "nivel": "internacional"
+      }
+    ],
+    "empresas_alvo": [
+      "Amazon"
+    ],
+    "resumo": "Protesto em instalação da AWS no Canadá, Black Friday de 2023.",
+    "spans_evidencia": [],
+    "confianca": 1.0
+  },
+  "notas_verificacao": "Organizador local específico não nomeado na fonte lida."
+}

@@ -1,0 +1,22 @@
+{% if camada_b %}
+<div class="tag-list">
+  {% for c in camada_b %}
+  <div class="tag-row">
+    <span>{{ c.valor|rotulo_b }}{% if c.subdimensao %} <span class="mono" style="font-size:0.78rem">· {{ rotulo_subdim(c.valor, c.subdimensao) }}</span>{% endif %} — <em>{{ c.modo|rotulo_modo }}</em></span>
+    <span style="display:flex; align-items:center; gap: var(--space-2)">
+      <span class="who">{{ c.codificador_id }}</span>
+      <button
+        type="button"
+        class="btn-ghost"
+        hx-post="/eventos/{{ evento_id }}/camada-b/{{ c.id }}/remover"
+        hx-target="#camada-b-lista"
+        hx-swap="innerHTML"
+        hx-confirm="Remover esta codificação?"
+      >remover</button>
+    </span>
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<p class="empty-note">Nenhum recurso codificado ainda.</p>
+{% endif %}

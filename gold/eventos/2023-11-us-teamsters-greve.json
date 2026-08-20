@@ -1,0 +1,36 @@
+{
+  "id": "2023-11-us-teamsters-greve",
+  "documento_texto": "Teamsters members in the United States went on strike against Amazon on Black Friday, 24 November 2023. 'Amazon workers are taking action around the globe to fight for the good jobs we deserve,' said Jessie Moreno, an Amazon Teamsters member, marking a shift from the informal walkouts of 2022 toward more organised union action in the US.",
+  "documento_titulo": "Membros do Teamsters fazem greve contra a Amazon nos EUA",
+  "documento_idioma": "en",
+  "fonte_url": "https://uniglobalunion.org/news/makeamazonpay2023/",
+  "fonte_publisher": "UNI Global Union",
+  "data_publicacao": "2023-11-24",
+  "tier1_esperado": true,
+  "tier2_esperado": {
+    "tipo_repertorio": "greve_total",
+    "data_evento": "2023-11-24",
+    "paises": [
+      "US"
+    ],
+    "organizacoes_atores": [
+      {
+        "nome": "Teamsters",
+        "nivel": "nacional"
+      }
+    ],
+    "empresas_alvo": [
+      "Amazon"
+    ],
+    "resumo": "Greve de membros do Teamsters contra a Amazon nos EUA, Black Friday de 2023.",
+    "spans_evidencia": [
+      {
+        "texto": "Amazon workers are taking action around the globe to fight for the good jobs we deserve",
+        "inicio": 105,
+        "fim": 192
+      }
+    ],
+    "confianca": 1.0
+  },
+  "notas_verificacao": null
+}

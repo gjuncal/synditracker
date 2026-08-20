@@ -1,0 +1,30 @@
+{
+  "id": "2024-11-fr-protestos-attac",
+  "documento_texto": "The tax-justice NGO ATTAC organised protests against Amazon in multiple French cities on Black Friday, 25 November 2024, as part of the third annual Make Amazon Pay day of action, focusing on Amazon's tax practices in France.",
+  "documento_titulo": "ATTAC organiza protestos contra a Amazon na França",
+  "documento_idioma": "en",
+  "fonte_url": "https://uniglobalunion.org/news/map24/",
+  "fonte_publisher": "UNI Global Union",
+  "data_publicacao": "2024-11-25",
+  "tier1_esperado": true,
+  "tier2_esperado": {
+    "tipo_repertorio": "coalizao_com_ong",
+    "data_evento": "2024-11-25",
+    "paises": [
+      "FR"
+    ],
+    "organizacoes_atores": [
+      {
+        "nome": "ATTAC",
+        "nivel": "nacional"
+      }
+    ],
+    "empresas_alvo": [
+      "Amazon"
+    ],
+    "resumo": "ATTAC organizou protestos contra práticas fiscais da Amazon em várias cidades francesas, Black Friday de 2024.",
+    "spans_evidencia": [],
+    "confianca": 1.0
+  },
+  "notas_verificacao": null
+}

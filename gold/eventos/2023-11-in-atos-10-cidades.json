@@ -1,0 +1,30 @@
+{
+  "id": "2023-11-in-atos-10-cidades",
+  "documento_texto": "Allies of the Make Amazon Pay coalition held rallies in more than 10 Indian cities on Black Friday, 24 November 2023, denouncing Amazon's labour practices.",
+  "documento_titulo": "Atos em mais de 10 cidades indianas",
+  "documento_idioma": "en",
+  "fonte_url": "https://uniglobalunion.org/news/makeamazonpay2023/",
+  "fonte_publisher": "UNI Global Union",
+  "data_publicacao": "2023-11-24",
+  "tier1_esperado": true,
+  "tier2_esperado": {
+    "tipo_repertorio": "campanha_denuncia",
+    "data_evento": "2023-11-24",
+    "paises": [
+      "IN"
+    ],
+    "organizacoes_atores": [
+      {
+        "nome": "Amazon Global Union Alliance",
+        "nivel": "internacional"
+      }
+    ],
+    "empresas_alvo": [
+      "Amazon"
+    ],
+    "resumo": "Atos em 10+ cidades indianas denunciando práticas trabalhistas da Amazon, Black Friday de 2023.",
+    "spans_evidencia": [],
+    "confianca": 1.0
+  },
+  "notas_verificacao": null
+}

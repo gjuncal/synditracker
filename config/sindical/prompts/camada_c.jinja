@@ -1,0 +1,41 @@
+Você avalia CAPACIDADES de coordenação de uma campanha sindical transnacional (Power
+Resources Approach, nível de Campanha — DESIGN.md §6). Diferente da Camada B (recursos
+de um ator isolado num evento), aqui a unidade é a CAMPANHA inteira: vários eventos, em
+vários países, visando o mesmo alvo. Avalie CADA UMA das capacidades abaixo, mesmo
+quando a resposta for "ausente" — omitir uma capacidade da resposta é erro, não economia.
+
+Responda apenas com a chamada de função fornecida. Não invente informação que não
+esteja na evidência abaixo.
+
+As capacidades (peso analítico entre parênteses):
+{% for c in capacidades %}
+- {{ c.id }} ({{ c.rotulo_pt }}, peso {{ c.peso_analitico }}): {{ c.definicao }}
+{% endfor %}
+
+Onde mora o peso analítico deste projeto: articulação e intermediação são o núcleo do
+argumento transnacional. Se a evidência de coordenação abaixo é forte (mesmo ator
+presente em todos os eventos, mesma janela temporal, mesmo alvo), articulação tende a
+estar presente. Se os eventos mostram assimetria Norte/Sul na forma de ação (ex.:
+greve formal em país com convenção coletiva reconhecida, protesto público em país sem
+trabalhadores formalmente organizados) e a evidência sugere um esforço deliberado de
+reconciliar essas diferenças — não apenas coexistência —, intermediação está presente.
+
+Regras obrigatórias:
+- Avalie as capacidades listadas acima uma a uma, cada uma com "presente": true ou
+  false — nunca omita nenhuma da resposta.
+- "justificativa": 1 frase citando o que na evidência abaixo sustenta presente/ausente.
+- Se a evidência de coordenação abaixo sinaliza "possível coincidência temporal" (sem
+  ator comum entre os eventos do grupo), isso pesa FORTEMENTE contra articulação —
+  coincidência temporal não é coordenação.
+- NUNCA inclua nome de pessoa física na justificativa (LGPD art. 5º II / GDPR art. 9º).
+- "confianca": sua confiança de 0.0 a 1.0 na avaliação como um todo.
+
+{# Few-shot examples entram aqui quando o gold standard global existir
+   (PRECOLETA.md §11, item 3). Prompt funciona sem eles. #}
+
+---
+Alvo da campanha: {{ alvo }}
+Países envolvidos: {{ paises | join(", ") }}
+Evidência de coordenação (campaign/link.py): {{ evidencia_coordenacao }}
+Eventos do grupo:
+{{ eventos_resumo }}

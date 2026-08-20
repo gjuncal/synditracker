@@ -1,0 +1,60 @@
+{
+  "id": "2018-07-de-es-pl-gb-greve-coordenada-prime-day",
+  "documento_texto": "During Amazon's Prime Day sales event in July 2018, warehouse workers coordinated strikes and slowdowns across four European countries. Verdi members struck at several German fulfilment centres; Lena Widmann of Verdi said the dispute was 'also about respect, and about being heard.' In Poland, members of Inicjatywa Pracownicza carried out slowdowns timed to coincide with the German strikes, preventing Amazon from rerouting orders through lower-wage Polish facilities to blunt the impact of the German action. A Madrid-based workers' group backed by CCOO called for a Europe-wide strike, and GMB members in Great Britain joined the coordinated action. 'Amazon is a global company and uses global tactics. We have to do the same,' said GMB's Mick Rix. The coordination built on rank-and-file meetings between Amazon workers from different countries that began in 2015, plus support from the global union federation UNI.",
+  "documento_titulo": "Greves e desacelerações coordenadas na Europa durante o Prime Day",
+  "documento_idioma": "en",
+  "fonte_url": "https://inthesetimes.com/article/amazon-strike-jeff-bezos-germany-spain-poland-workers-labor",
+  "fonte_publisher": "In These Times",
+  "data_publicacao": "2018-07",
+  "tier1_esperado": true,
+  "tier2_esperado": {
+    "tipo_repertorio": "solidariedade_transfronteirica",
+    "data_evento": "2018-07",
+    "paises": [
+      "DE",
+      "PL",
+      "ES",
+      "GB"
+    ],
+    "organizacoes_atores": [
+      {
+        "nome": "ver.di",
+        "nivel": "nacional"
+      },
+      {
+        "nome": "Inicjatywa Pracownicza",
+        "nivel": "nacional"
+      },
+      {
+        "nome": "CCOO",
+        "nivel": "nacional"
+      },
+      {
+        "nome": "GMB",
+        "nivel": "nacional"
+      },
+      {
+        "nome": "UNI Global Union",
+        "nivel": "internacional"
+      }
+    ],
+    "empresas_alvo": [
+      "Amazon"
+    ],
+    "resumo": "Greves e desacelerações coordenadas entre Alemanha, Polônia, Espanha e Reino Unido durante o Prime Day — trabalhadores poloneses agiram deliberadamente para impedir que a Amazon neutralizasse a greve alemã via rerroteamento de pedidos, coordenação nascida de encontros de base entre trabalhadores desde 2015 e apoio da UNI.",
+    "spans_evidencia": [
+      {
+        "texto": "also about respect, and about being heard",
+        "inicio": 239,
+        "fim": 280
+      },
+      {
+        "texto": "Amazon is a global company and uses global tactics. We have to do the same",
+        "inicio": 655,
+        "fim": 729
+      }
+    ],
+    "confianca": 1.0
+  },
+  "notas_verificacao": "Melhor evidência do lote para poder estrutural/workplace bargaining coordenado entre fronteiras — candidato forte para Camada B na revisão humana (workplace_bargaining + societal.coalizacional)."
+}

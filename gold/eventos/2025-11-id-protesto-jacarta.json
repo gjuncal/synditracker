@@ -1,0 +1,30 @@
+{
+  "id": "2025-11-id-protesto-jacarta",
+  "documento_texto": "The ASPEK trade union held a protest in Jakarta, Indonesia, during the Make Amazon Pay Day of action, 28 November to 1 December 2025.",
+  "documento_titulo": "Protesto do sindicato ASPEK em Jacarta",
+  "documento_idioma": "en",
+  "fonte_url": "https://uniglobalunion.org/news/make-amazon-pay-day-2025/",
+  "fonte_publisher": "UNI Global Union",
+  "data_publicacao": "2025-11-26",
+  "tier1_esperado": true,
+  "tier2_esperado": {
+    "tipo_repertorio": "campanha_denuncia",
+    "data_evento": "2025-11-28",
+    "paises": [
+      "ID"
+    ],
+    "organizacoes_atores": [
+      {
+        "nome": "ASPEK",
+        "nivel": "nacional"
+      }
+    ],
+    "empresas_alvo": [
+      "Amazon"
+    ],
+    "resumo": "Protesto do sindicato ASPEK em Jacarta, Make Amazon Pay Day 2025.",
+    "spans_evidencia": [],
+    "confianca": 1.0
+  },
+  "notas_verificacao": null
+}

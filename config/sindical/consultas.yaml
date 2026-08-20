@@ -1,0 +1,85 @@
+# Templates de consulta — modalidade Consulta da varredura. discover/queries.py,
+# IMPLEMENTACAO_DESCOBERTA.md §6.6.
+#
+# Cada (template, idioma) vira um braço da fronteira. Prioridade "alta" nas seis
+# categorias que o gold standard (gold/README.md) registra como SEM exemplo real ainda:
+# queixa_ocde_pcn, queixa_oit, acao_lei_diligencia_devida, acordo_marco_global, boicote,
+# greve_parcial — é literalmente para elas que a modalidade Consulta existe
+# (PRECOLETA.md §4).
+#
+# `{termo_sindical}` é preenchido com um termo genérico de gazetteer_descoberta.yaml, e
+# `{pais}` gira por rodada de rotacao_paises. NUNCA usar nome de empresa nu na consulta:
+# é a defesa direta contra o falso positivo medido nesta sessão — "Amazon"
+# sourcelang:portuguese devolveu matéria sobre Amazonas, o estado brasileiro.
+
+version: 1
+provedor_padrao: gdelt
+rotacao_paises: [BR, IN, ZA, ID, PH, MX, CO, DE, FR, ES, IT, PL, GB, US, JP, KR, NG, KE, BD, TH]
+
+templates:
+  - categoria: queixa_ocde_pcn
+    prioridade: alta
+    idiomas: [en, fr, de, es]
+    padrao: >-
+      ("National Contact Point" OR "Point de contact national" OR "Punto Nacional de
+      Contacto") near20:"{termo_sindical}"
+
+  - categoria: queixa_oit
+    prioridade: alta
+    idiomas: [en, es, fr]
+    padrao: >-
+      ("Committee on Freedom of Association" OR "queja ante la OIT" OR "plainte à
+      l'OIT") near20:"{termo_sindical}"
+
+  - categoria: acao_lei_diligencia_devida
+    prioridade: alta
+    idiomas: [de, fr, en]
+    padrao: >-
+      (Lieferkettengesetz OR "devoir de vigilance" OR "due diligence directive")
+      near20:"{termo_sindical}"
+
+  - categoria: acordo_marco_global
+    prioridade: alta
+    idiomas: [en, pt, es, de]
+    padrao: >-
+      ("Global Framework Agreement" OR "Acordo Marco Global" OR "Acuerdo Marco
+      Global" OR "Internationale Rahmenvereinkommen")
+
+  - categoria: boicote
+    prioridade: alta
+    idiomas: [pt, es, en]
+    padrao: 'repeat2:"{termo_sindical}" (boicote OR boicot OR boycott)'
+
+  - categoria: greve_parcial
+    prioridade: alta
+    idiomas: [pt, es, en]
+    padrao: >-
+      ("greve parcial" OR "huelga parcial" OR "work-to-rule" OR "partial strike")
+      near20:"{termo_sindical}"
+
+  - categoria: greve_total
+    prioridade: media
+    idiomas: [pt, es, en, fr, de, it]
+    padrao: '(theme:STRIKE) repeat2:"{termo_sindical}" sourcecountry:{pais}'
+
+  - categoria: paralisacao
+    prioridade: media
+    idiomas: [pt, en]
+    padrao: 'repeat2:"{termo_sindical}" (paralisação OR "work stoppage" OR walkout)'
+
+  - categoria: campanha_denuncia
+    prioridade: media
+    idiomas: [en, pt, es]
+    padrao: >-
+      repeat2:"{termo_sindical}" ("labour rights violation" OR "violação de
+      direitos trabalhistas")
+
+  - categoria: coalizao_com_ong
+    prioridade: baixa
+    idiomas: [en]
+    padrao: 'repeat2:"{termo_sindical}" ("civil society coalition" OR "NGO coalition")'
+
+  - categoria: criacao_de_rede
+    prioridade: baixa
+    idiomas: [en]
+    padrao: 'repeat2:"{termo_sindical}" ("global union alliance" OR "workers network")'

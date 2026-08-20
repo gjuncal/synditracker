@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Fila{% endblock %}
+{% block content %}
+  <div class="page-head">
+    <div>
+      <h1>Fila de revisão</h1>
+      <p>Ordenada por confiança × impacto — países pesam mais que volume de documentos.</p>
+    </div>
+  </div>
+
+  <div class="funnel" style="margin-bottom: var(--space-5)">
+    <div class="funnel-step"><span class="n">{{ funil.documentos_coletados }}</span><span class="label">Coletados</span></div>
+    <div class="funnel-step"><span class="n">{{ funil.passaram_tier0 }}</span><span class="label">Passaram Tier 0</span></div>
+    <div class="funnel-step"><span class="n">{{ funil.relevantes_tier1 }}</span><span class="label">Relevantes Tier 1</span></div>
+    <div class="funnel-step"><span class="n">{{ funil.viraram_evento }}</span><span class="label">Viraram evento</span></div>
+    <div class="funnel-step"><span class="n">{{ funil.eventos_ratificados }}/{{ funil.eventos_total }}</span><span class="label">Eventos ratificados</span></div>
+    <div class="funnel-step"><span class="n">{{ funil.campanhas_ratificadas }}/{{ funil.campanhas_total }}</span><span class="label">Campanhas ratificadas</span></div>
+  </div>
+
+  <div class="tabs">
+    <a href="/fila?estagio=todos" class="{{ 'active' if estagio == 'todos' }}">Tudo</a>
+    <a href="/fila?estagio=eventos" class="{{ 'active' if estagio == 'eventos' }}">Só eventos <span class="badge-count">{{ eventos|length if estagio != 'campanhas' else '' }}</span></a>
+    <a href="/fila?estagio=campanhas" class="{{ 'active' if estagio == 'campanhas' }}">Só campanhas <span class="badge-count">{{ campanhas|length if estagio != 'eventos' else '' }}</span></a>
+  </div>
+
+  {% if campanhas %}
+  <h2 style="margin-bottom: var(--space-3)">Campanhas propostas</h2>
+  <div class="card card-list" style="margin-bottom: var(--space-5)">
+    {% for c in campanhas %}
+    <div class="queue-row" style="border-left-color: {{ 'var(--accent)' if c.tem_coordenador else 'var(--warn)' }}">
+      <div>
+        <div class="titulo"><a href="/campanhas/{{ c.campanha_id }}">{{ c.nome }}</a></div>
+        <div class="meta">{{ c.n_eventos }} evento(s) · {{ c.n_paises }} país(es) ·
+          {% if c.tem_coordenador %}corpo coordenador identificado{% else %}<span style="color: var(--warn)">sem coordenador comum — possível coincidência</span>{% endif %}
+        </div>
+      </div>
+      <span class="pill pill--proposto">proposto</span>
+      <span class="num">{{ c.n_paises }} país(es)</span>
+      <div class="prioridade">prioridade<span class="num">{{ "%.2f"|format(c.prioridade) }}</span></div>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  {% if eventos %}
+  <h2 style="margin-bottom: var(--space-3)">Eventos propostos</h2>
+  <div class="card card-list">
+    {% for e in eventos %}
+    <div class="queue-row">
+      <div>
+        <div class="titulo"><a href="/eventos/{{ e.evento_id }}">{{ e.tipo_repertorio|rotulo_a }}</a></div>
+        <div class="meta">{{ e.data_inicio or "data desconhecida" }} · {{ e.n_documentos }} documento(s)</div>
+      </div>
+      <span class="pill pill--proposto">proposto</span>
+      <span class="num">{{ e.n_paises }} país(es)</span>
+      <div class="prioridade">confiança {{ "%.0f"|format((e.confianca_pipeline or 0.5) * 100) }}%
+        <span class="num">{{ "%.2f"|format(e.prioridade) }}</span></div>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  {% if not eventos and not campanhas %}
+  <div class="card"><p class="empty-note">Fila vazia — nada em status "proposto" para revisar agora.</p></div>
+  {% endif %}
+{% endblock %}

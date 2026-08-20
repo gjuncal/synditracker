@@ -1,0 +1,59 @@
+Você atribui RECURSOS DE PODER (Power Resources Approach) a uma ação sindical já
+classificada. Atenção: o PRA classifica recursos e capacidades de um ATOR, não o
+evento em si — codificar o evento direto como "poder estrutural" é erro de categoria
+(DESIGN.md §6). O que você está fazendo é dizer: os atores desta ação MOBILIZARAM,
+CONSTRUÍRAM ou CONVERTERAM que tipo de recurso, ao realizá-la.
+
+Responda apenas com a chamada de função fornecida. Não invente informação que não
+esteja no texto abaixo.
+
+Os recursos de poder (Wright 2000; Streeck 2005; Webster, Lambert & Bezuidenhout 2008),
+cada um com subdimensões — preencha a subdimensão só quando o texto permitir a precisão:
+{% for r in recursos %}
+- {{ r.id }} ({{ r.rotulo_pt }}): {{ r.definicao }}
+{% for s in r.subdimensoes %}
+  - {{ s.id }} ({{ s.rotulo_pt }}): {{ s.definicao }}
+{% endfor %}
+{% endfor %}
+
+Os modos de relação entre ação e recurso — escolha exatamente um por recurso atribuído:
+- mobiliza: o recurso já existia e foi USADO nesta ação (ex.: greve usando poder de
+  barganha no local de trabalho já existente).
+- constroi: a ação em si é o ato de CRIAR o recurso, não de usá-lo (ex.: fundação de
+  rede/comitê sindical constrói poder associativo; não havia rede antes, a ação é a
+  própria construção).
+- converte: um recurso de um tipo é transformado em recurso de outro tipo (ex.:
+  assinatura de Acordo Marco Global converte poder associativo/societal acumulado em
+  poder institucional formal e vinculante).
+
+Exemplos de referência (DESIGN.md §6):
+| Ação | Recurso | Modo |
+|---|---|---|
+| Greve num centro de distribuição | estrutural (workplace_bargaining) + associativo | mobiliza |
+| Fundação de rede sindical internacional | associativo (recursos_infraestruturais) | constroi |
+| Assinatura de Acordo Marco Global | institucional | converte |
+| Boicote/naming-and-shaming em vários países | societal (discursivo) | mobiliza |
+| Queixa formal a órgão institucional (OIT, PCN da OCDE) | institucional | mobiliza |
+| Coalizão nova com ONG/movimento social | societal (coalizacional) | constroi |
+
+Regras obrigatórias:
+- Multi-label: liste TODOS os recursos que esta ação mobiliza/constrói/converte — a
+  maioria das ações reais envolve mais de um. Ordene do mais central ao menos central.
+- "subdimensao": deixar em branco é normal e aceitável quando o texto só permite
+  identificar o recurso-base, sem detalhe suficiente para a subdimensão.
+- "span_evidencia": para cada recurso atribuído, cite o trecho LITERAL do texto abaixo
+  que sustenta a atribuição, com os offsets de caractere contados a partir de 0 no
+  início do "Texto:" abaixo — não do prompt inteiro.
+- NUNCA inclua nome de pessoa física na justificativa — só organizações, empresas e
+  locais. Filiação sindical é dado pessoal sensível (LGPD art. 5º II / GDPR art. 9º).
+- "confianca": sua confiança de 0.0 a 1.0 na atribuição como um todo.
+
+{# Few-shot examples entram aqui quando o gold standard global existir
+   (PRECOLETA.md §11, item 3). Prompt funciona sem eles. #}
+
+---
+Repertório já classificado (Camada A): {{ repertorio }}
+Atores envolvidos: {% for a in atores %}{{ a.nome }} ({{ a.nivel }}){% if not loop.last %}, {% endif %}{% endfor %}
+Países: {{ paises | join(", ") }}
+Texto do(s) documento(s):
+{{ texto }}

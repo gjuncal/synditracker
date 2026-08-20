@@ -1,0 +1,25 @@
+{
+  "id": "2022-11-us-walkouts-protesto-bezos",
+  "documento_texto": "In the United States, Amazon workers staged walkouts and joined rallies in more than 10 cities on Black Friday 2022, including a protest outside Jeff Bezos' Manhattan penthouse, as part of the first annual Make Amazon Pay day of action. Unlike the warehouse strikes in Germany and France, US Amazon workers at the time largely lacked recognised collective bargaining agreements, so the action took the form of short walkouts and public rallies rather than a formal strike.",
+  "documento_titulo": "Trabalhadores da Amazon nos EUA fazem paralisações e protestam na cobertura de Bezos",
+  "documento_idioma": "en",
+  "fonte_url": "https://uniglobalunion.org/news/map22/",
+  "fonte_publisher": "UNI Global Union",
+  "data_publicacao": "2022-11-24",
+  "tier1_esperado": true,
+  "tier2_esperado": {
+    "tipo_repertorio": "paralisacao",
+    "data_evento": "2022-11-25",
+    "paises": [
+      "US"
+    ],
+    "organizacoes_atores": [],
+    "empresas_alvo": [
+      "Amazon"
+    ],
+    "resumo": "Paralisações pontuais e protesto na cobertura de Bezos em Manhattan, com atos em 10+ cidades dos EUA na Black Friday de 2022.",
+    "spans_evidencia": [],
+    "confianca": 1.0
+  },
+  "notas_verificacao": "Sem sindicato nomeado especificamente para esta ação nos EUA em 2022 (pré-reconhecimento formal em vários locais)."
+}

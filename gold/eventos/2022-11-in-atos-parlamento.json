@@ -1,0 +1,30 @@
+{
+  "id": "2022-11-in-atos-parlamento",
+  "documento_texto": "In India, allies of the Make Amazon Pay coalition held rallies in more than 20 cities on Black Friday 2022, including a demonstration outside the national Parliament in New Delhi, denouncing Amazon's labour and tax practices as part of the first annual global day of action.",
+  "documento_titulo": "Atos na Índia, incluindo em frente ao Parlamento, contra a Amazon",
+  "documento_idioma": "en",
+  "fonte_url": "https://uniglobalunion.org/news/map22/",
+  "fonte_publisher": "UNI Global Union",
+  "data_publicacao": "2022-11-24",
+  "tier1_esperado": true,
+  "tier2_esperado": {
+    "tipo_repertorio": "campanha_denuncia",
+    "data_evento": "2022-11-25",
+    "paises": [
+      "IN"
+    ],
+    "organizacoes_atores": [
+      {
+        "nome": "Amazon Global Union Alliance",
+        "nivel": "internacional"
+      }
+    ],
+    "empresas_alvo": [
+      "Amazon"
+    ],
+    "resumo": "Atos em 20+ cidades indianas, incluindo em frente ao Parlamento em Nova Délhi, denunciando práticas trabalhistas e fiscais da Amazon.",
+    "spans_evidencia": [],
+    "confianca": 1.0
+  },
+  "notas_verificacao": "Organizador local específico não nomeado na fonte — atribuído à coalizão guarda-chuva."
+}

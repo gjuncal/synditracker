@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block title %}Evento #{{ evento.id }}{% endblock %}
+{% block content %}
+  <div class="page-head">
+    <div>
+      <h1>{{ evento.tipo_repertorio|rotulo_a }}</h1>
+      <p>Evento #{{ evento.id }} · criado por <span class="mono">{{ evento.criado_por }}</span> em {{ evento.criado_em[:10] }}</p>
+    </div>
+    <span class="pill pill--{{ evento.status_verificacao }}">{{ evento.status_verificacao }}</span>
+  </div>
+
+  <div class="stat-row">
+    <div class="stat">Período <strong>{{ evento.data_inicio or "?" }}{% if evento.data_fim and evento.data_fim != evento.data_inicio %} – {{ evento.data_fim }}{% endif %}</strong></div>
+    <div class="stat">Países <strong>{{ paises|join(", ") if paises else "—" }}</strong></div>
+    <div class="stat">Empresas-alvo <strong>{{ alvos|map(attribute="nome")|join(", ") if alvos else "—" }}</strong></div>
+    <div class="stat">Atores <strong>{{ atores|map(attribute="nome")|join(", ") if atores else "—" }}</strong></div>
+  </div>
+
+  <div class="evento-grid">
+    <div>
+      <h2 style="margin-bottom: var(--space-3)">Documentos-fonte ({{ documentos|length }})</h2>
+      <div class="doc-grid">
+        {% for doc in documentos %}
+        <div class="card doc-card">
+          <div class="fonte">{{ doc.fonte_slug }} · {{ doc.idioma }} · {{ doc.data_pub[:10] if doc.data_pub else "data desconhecida" }}
+            {% if doc.url_canonica %} · <a href="{{ doc.url_canonica }}" target="_blank" rel="noopener">fonte ↗</a>{% endif %}
+          </div>
+          <h3>{{ doc.titulo or "(sem título)" }}</h3>
+          <div class="doc-text">{{ texto_renderizado[doc.id] }}</div>
+        </div>
+        {% endfor %}
+        {% if not documentos %}
+        <p class="empty-note">Nenhum documento vinculado a este evento.</p>
+        {% endif %}
+      </div>
+    </div>
+
+    <div>
+      <div class="card">
+        <h3>Camada A — repertório</h3>
+        <form method="post" action="/eventos/{{ evento.id }}/ratificar">
+          <div class="field">
+            <label for="tipo_repertorio">Tipo de ação</label>
+            <select name="tipo_repertorio" id="tipo_repertorio">
+              {% for item in codebook.camada_a %}
+              <option value="{{ item.id }}" {{ "selected" if item.id == sugestao_tipo }}>{{ item.rotulo_pt }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="field-row">
+            <button type="submit" name="acao" value="ratificar" class="btn-primary">Ratificar</button>
+            <button type="submit" name="acao" value="rejeitar" class="btn-danger">Rejeitar</button>
+          </div>
+        </form>
+        {% if camada_a %}
+        <div class="tag-list" style="margin-top: var(--space-4)">
+          {% for c in camada_a %}
+          <div class="tag-row">
+            <span>{{ c.valor|rotulo_a }}</span>
+            <span class="who">
+              <span class="pill pill--{{ c.codificador_tipo }}">{{ c.codificador_tipo }}</span>
+              {{ c.codificador_id }}{% if c.confianca is not none %} · {{ "%.0f"|format(c.confianca * 100) }}%{% endif %}
+            </span>
+          </div>
+          {% endfor %}
+        </div>
+        {% endif %}
+      </div>
+
+      <div class="card">
+        <h3>Camada B — recurso mobilizado</h3>
+        <p style="font-size: 0.82rem">Multi-label; sem proposta automática (§9.4/M4) — <em>humano_obrigatorio</em> no codebook.</p>
+        <form
+          hx-post="/eventos/{{ evento.id }}/camada-b"
+          hx-target="#camada-b-lista"
+          hx-swap="innerHTML"
+          class="field-row"
+        >
+          <div class="field">
+            <label for="valor_b">Recurso · subdimensão (opcional)</label>
+            <select name="valor_b" id="valor_b">
+              {% for r in codebook.camada_b.recursos %}
+              <optgroup label="{{ r.rotulo_pt }}">
+                <option value="{{ r.id }}">{{ r.rotulo_pt }} — nível geral</option>
+                {% for s in r.subdimensoes %}
+                <option value="{{ r.id }}.{{ s.id }}">{{ r.rotulo_pt }} — {{ s.rotulo_pt }}</option>
+                {% endfor %}
+              </optgroup>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label for="modo">Modo</label>
+            <select name="modo" id="modo">
+              {% for m in codebook.camada_b.modos %}
+              <option value="{{ m }}">{{ m|rotulo_modo }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <button type="submit">Adicionar</button>
+        </form>
+        <div id="camada-b-lista" style="margin-top: var(--space-3)">
+          {% set evento_id = evento.id %}
+          {% include "partials/_camada_b_lista.html" %}
+        </div>
+      </div>
+    </div>
+  </div>
+{% endblock %}

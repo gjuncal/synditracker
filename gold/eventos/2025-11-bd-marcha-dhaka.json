@@ -1,0 +1,30 @@
+{
+  "id": "2025-11-bd-marcha-dhaka",
+  "documento_texto": "Garment workers marched in Dhaka, Bangladesh, during the Make Amazon Pay Day of action, 28 November to 1 December 2025, the fourth consecutive year of Bangladeshi garment-worker mobilisation against Amazon's supply chain.",
+  "documento_titulo": "Trabalhadoras da confecção voltam a marchar em Dhaka",
+  "documento_idioma": "en",
+  "fonte_url": "https://uniglobalunion.org/news/make-amazon-pay-day-2025/",
+  "fonte_publisher": "UNI Global Union",
+  "data_publicacao": "2025-11-26",
+  "tier1_esperado": true,
+  "tier2_esperado": {
+    "tipo_repertorio": "campanha_denuncia",
+    "data_evento": "2025-11-28",
+    "paises": [
+      "BD"
+    ],
+    "organizacoes_atores": [
+      {
+        "nome": "Sommilito Garments Sramik Federation",
+        "nivel": "nacional"
+      }
+    ],
+    "empresas_alvo": [
+      "Amazon"
+    ],
+    "resumo": "Trabalhadoras da confecção marcham em Dhaka pelo quarto ano consecutivo, Make Amazon Pay Day 2025.",
+    "spans_evidencia": [],
+    "confianca": 1.0
+  },
+  "notas_verificacao": null
+}

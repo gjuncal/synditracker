@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Painel — Pulso{% endblock %}
+{% block content %}
+  <div class="page-head">
+    <div>
+      <h1>Pulso</h1>
+      <p>O que aconteceu — funil, série semanal de eventos, rendimento por domínio e por idioma.</p>
+    </div>
+    <div>
+      <a href="/painel/export/eventos.csv">Exportar CSV</a> ·
+      <a href="/painel/export/eventos.json">Exportar JSON</a>
+    </div>
+  </div>
+
+  {% include "painel/_rodape_proveniencia.html" %}
+
+  <div class="funnel" style="margin-bottom: var(--space-5)">
+    <div class="funnel-step"><span class="n">{{ funil.documentos_coletados }}</span><span class="label">Coletados</span></div>
+    <div class="funnel-step"><span class="n">{{ funil.passaram_tier0 }}</span><span class="label">Passaram Tier 0</span></div>
+    <div class="funnel-step"><span class="n">{{ funil.relevantes_tier1 }}</span><span class="label">Relevantes Tier 1</span></div>
+    <div class="funnel-step"><span class="n">{{ funil.viraram_evento }}</span><span class="label">Viraram evento</span></div>
+    <div class="funnel-step"><span class="n">{{ funil.eventos_ratificados }}</span><span class="label">Ratificados</span></div>
+  </div>
+
+  {% if ultima_varredura %}
+  <div class="card">
+    <h3>Última varredura ({{ ultima_varredura.status }})</h3>
+    <div class="stat-row">
+      <div class="stat">Iniciada: <strong>{{ ultima_varredura.iniciada_em[:16] }}</strong></div>
+      <div class="stat">Fetches: <strong>{{ ultima_varredura.fetches }}</strong> / orçamento {{ ultima_varredura.orcamento_fetches }}</div>
+      <div class="stat">Novos para revisão: <strong>{{ ultima_varredura.novos_para_revisao }}</strong></div>
+      <div class="stat">Tokens economizados (memória): <strong>{{ ultima_varredura.tokens_economizados }}</strong></div>
+    </div>
+  </div>
+  {% else %}
+  <div class="card"><p class="empty-note">Nenhuma varredura registrada ainda — rode <code>synditracker sweep</code>.</p></div>
+  {% endif %}
+
+  <div class="card chart-card">
+    <h3>Eventos por semana</h3>
+    {{ grafico_serie | safe }}
+  </div>
+
+  <div class="painel-grid" style="margin-top: var(--space-5)">
+    <div class="card chart-card">
+      <h3>Top domínios por documentos coletados</h3>
+      {{ grafico_dominios | safe }}
+    </div>
+    <div class="card chart-card">
+      <h3>Cobertura por idioma (documentos)</h3>
+      {{ grafico_idiomas | safe }}
+      <p class="empty-note" style="margin-top: var(--space-2)">
+        Idioma concentrado num só código é sinal de viés de cobertura — CLAUDE.md exige documentar, não esconder.
+      </p>
+    </div>
+  </div>
+{% endblock %}

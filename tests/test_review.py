@@ -1,0 +1,317 @@
+"""IMPLEMENTATION_PLAN.md §7 M7 — critério de aceite: ratificar um evento pela UI grava
+`codificador_id` humano, `codebook_versao` e ≥1 span de proveniência; `e_transnacional`
+só é escrito pela rota de campanha, nunca pelo pipeline."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from starlette.testclient import TestClient
+
+from synditracker.coding.codebook import load_codebook
+from synditracker.db import repo
+from synditracker.db.connection import connect
+from synditracker.db.migrate import apply_migrations
+from synditracker.review.app import create_app
+from synditracker.settings import Settings, get_settings
+
+
+def _agora() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+@pytest.fixture
+def settings(tmp_path: Path) -> Settings:
+    base = get_settings()
+    return Settings(config_dir=base.config_dir, db_path=tmp_path / "review.db")
+
+
+@pytest.fixture
+def seeded(settings: Settings) -> dict[str, int]:
+    conn = connect(settings.resolved_db_path)
+    apply_migrations(conn)
+
+    conn.execute(
+        "INSERT INTO fonte (slug, url, publisher, idioma, tier, cadencia_h) "
+        "VALUES ('uni-global', 'https://example.org', 'UNI Global', 'en', 1, 6)"
+    )
+    fonte_id = conn.execute("SELECT id FROM fonte").fetchone()["id"]
+    doc_id = repo.inserir_documento(
+        conn,
+        fonte_id=fonte_id,
+        url_canonica="https://example.org/1",
+        content_hash="h1",
+        titulo="Amazon workers strike",
+        texto="Workers at Amazon in Germany began a strike today over pay.",
+        data_pub="2025-11-20",
+        idioma="en",
+        coletado_em=_agora(),
+    )
+    evento_id = repo.inserir_evento(
+        conn,
+        tipo_repertorio="greve_total",
+        data_inicio="2025-11-20",
+        data_fim="2025-11-20",
+        escala=None,
+        criado_em=_agora(),
+        criado_por="pipeline:deepseek/v4-flash",
+    )
+    repo.vincular_documento_evento(conn, doc_id, evento_id)
+    repo.adicionar_evento_local(conn, evento_id, pais="DE")
+
+    repo.upsert_codificador(conn, id="pipeline:deepseek/v4-flash", tipo="llm", rotulo="v4-flash")
+    codificacao_id = repo.inserir_codificacao(
+        conn,
+        evento_id=evento_id,
+        camada="A",
+        valor="greve_total",
+        codificador_id="pipeline:deepseek/v4-flash",
+        confianca=0.9,
+        codebook_versao="0.0.0-scaffold",
+        criado_em=_agora(),
+    )
+    repo.inserir_codificacao_span(
+        conn, codificacao_id, documento_id=doc_id, span_inicio=26, span_fim=33, citacao="strike"
+    )
+
+    empresa_id = conn.execute(
+        "INSERT INTO empresa (nome) VALUES ('Amazon') RETURNING id"
+    ).fetchone()["id"]
+    repo.adicionar_evento_alvo(conn, evento_id, empresa_id)
+
+    evento_id_2 = repo.inserir_evento(
+        conn,
+        tipo_repertorio="greve_total",
+        data_inicio="2025-11-22",
+        data_fim="2025-11-22",
+        escala=None,
+        criado_em=_agora(),
+        criado_por="pipeline:deepseek/v4-flash",
+    )
+    repo.adicionar_evento_local(conn, evento_id_2, pais="BR")
+    repo.adicionar_evento_alvo(conn, evento_id_2, empresa_id)
+
+    campanha_id = repo.inserir_campanha(
+        conn,
+        nome="Amazon — greve DE+BR",
+        alvo_empresa_id=empresa_id,
+        corpo_coordenador_id=None,
+        evidencia_coordenacao="2 eventos em 2 países, sem ator comum — possível coincidência.",
+    )
+    repo.vincular_campanha_evento(conn, campanha_id, evento_id)
+    repo.vincular_campanha_evento(conn, campanha_id, evento_id_2)
+
+    conn.close()
+    return {
+        "evento_id": evento_id,
+        "evento_id_2": evento_id_2,
+        "documento_id": doc_id,
+        "campanha_id": campanha_id,
+    }
+
+
+@pytest.fixture
+def client(settings: Settings, seeded: dict[str, int]) -> TestClient:
+    app = create_app(settings, codificador_id="humano:teste", codificador_rotulo="Teste")
+    return TestClient(app)
+
+
+def test_fila_lista_eventos_e_campanhas_propostos(client: TestClient) -> None:
+    r = client.get("/fila")
+    assert r.status_code == 200
+    assert "Greve total" in r.text
+    assert "Amazon" in r.text
+
+
+def test_evento_detalhe_destaca_span_de_evidencia(
+    client: TestClient, seeded: dict[str, int]
+) -> None:
+    r = client.get(f"/eventos/{seeded['evento_id']}")
+    assert r.status_code == 200
+    assert "<mark" in r.text
+    assert "strike" in r.text
+
+
+def test_ratificar_evento_grava_codificacao_humana_codebook_e_span(
+    client: TestClient, settings: Settings, seeded: dict[str, int]
+) -> None:
+    r = client.post(
+        f"/eventos/{seeded['evento_id']}/ratificar",
+        data={"acao": "ratificar", "tipo_repertorio": "greve_total"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert r.headers["location"] == "/fila"
+
+    conn = connect(settings.resolved_db_path)
+    try:
+        evento = repo.obter_evento(conn, seeded["evento_id"])
+        assert evento is not None
+        assert evento.status_verificacao == "ratificado"
+
+        codificacoes = repo.codificacoes_de_evento(conn, seeded["evento_id"], camada="A")
+        humanas = [c for c in codificacoes if c.codificador_tipo == "humano"]
+        assert len(humanas) == 1
+        assert humanas[0].codificador_id == "humano:teste"
+        assert humanas[0].codebook_versao == load_codebook(settings.codebook_path).versao
+
+        spans = [s for c in codificacoes for s in c.spans]
+        assert len(spans) >= 1
+    finally:
+        conn.close()
+
+
+def test_rejeitar_evento_nao_grava_ratificado(
+    client: TestClient, settings: Settings, seeded: dict[str, int]
+) -> None:
+    client.post(
+        f"/eventos/{seeded['evento_id']}/ratificar",
+        data={"acao": "rejeitar", "tipo_repertorio": "greve_total"},
+        follow_redirects=False,
+    )
+    conn = connect(settings.resolved_db_path)
+    try:
+        evento = repo.obter_evento(conn, seeded["evento_id"])
+        assert evento is not None
+        assert evento.status_verificacao == "rejeitado"
+    finally:
+        conn.close()
+
+
+def test_camada_b_adicionar_e_remover_via_htmx(
+    client: TestClient, settings: Settings, seeded: dict[str, int]
+) -> None:
+    r = client.post(
+        f"/eventos/{seeded['evento_id']}/camada-b",
+        data={"valor_b": "estrutural.workplace_bargaining", "modo": "mobiliza"},
+    )
+    assert r.status_code == 200
+    assert "estrutural" in r.text.lower()
+    assert "barganha no local de trabalho" in r.text.lower()
+
+    conn = connect(settings.resolved_db_path)
+    try:
+        camada_b = repo.codificacoes_de_evento(conn, seeded["evento_id"], camada="B")
+        assert len(camada_b) == 1
+        assert camada_b[0].valor == "estrutural"
+        assert camada_b[0].subdimensao == "workplace_bargaining"
+        assert camada_b[0].modo == "mobiliza"
+        assert camada_b[0].codificador_id == "humano:teste"
+        codificacao_id = camada_b[0].id
+    finally:
+        conn.close()
+
+    r2 = client.post(f"/eventos/{seeded['evento_id']}/camada-b/{codificacao_id}/remover")
+    assert r2.status_code == 200
+
+    conn = connect(settings.resolved_db_path)
+    try:
+        assert repo.codificacoes_de_evento(conn, seeded["evento_id"], camada="B") == []
+    finally:
+        conn.close()
+
+
+def test_camada_b_sem_subdimensao_grava_so_o_recurso_geral(
+    client: TestClient, settings: Settings, seeded: dict[str, int]
+) -> None:
+    r = client.post(
+        f"/eventos/{seeded['evento_id']}/camada-b",
+        data={"valor_b": "institucional", "modo": "converte"},
+    )
+    assert r.status_code == 200
+
+    conn = connect(settings.resolved_db_path)
+    try:
+        camada_b = repo.codificacoes_de_evento(conn, seeded["evento_id"], camada="B")
+        assert len(camada_b) == 1
+        assert camada_b[0].valor == "institucional"
+        assert camada_b[0].subdimensao is None
+    finally:
+        conn.close()
+
+
+def test_camada_b_rejeita_subdimensao_que_nao_pertence_ao_recurso(
+    client: TestClient, seeded: dict[str, int]
+) -> None:
+    r = client.post(
+        f"/eventos/{seeded['evento_id']}/camada-b",
+        data={"valor_b": "estrutural.coesao", "modo": "mobiliza"},
+    )
+    assert r.status_code == 400
+
+
+def test_ratificar_campanha_e_o_unico_caminho_que_grava_e_transnacional(
+    client: TestClient, settings: Settings, seeded: dict[str, int]
+) -> None:
+    conn = connect(settings.resolved_db_path)
+    try:
+        antes = repo.obter_campanha(conn, seeded["campanha_id"])
+        assert antes is not None
+        assert antes.e_transnacional is None  # pipeline nunca escreve isso
+    finally:
+        conn.close()
+
+    r = client.post(
+        f"/campanhas/{seeded['campanha_id']}/ratificar",
+        data={"acao": "ratificar", "e_transnacional": "on"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+
+    conn = connect(settings.resolved_db_path)
+    try:
+        depois = repo.obter_campanha(conn, seeded["campanha_id"])
+        assert depois is not None
+        assert depois.status_verificacao == "ratificado"
+        assert depois.e_transnacional is True
+    finally:
+        conn.close()
+
+
+def test_concordancia_reporta_sem_dados_com_um_so_codificador(client: TestClient) -> None:
+    r = client.get("/concordancia")
+    assert r.status_code == 200
+    assert "sem dados" in r.text.lower()
+
+
+def test_concordancia_calcula_alpha_com_dois_codificadores(
+    client: TestClient, settings: Settings, seeded: dict[str, int]
+) -> None:
+    conn = connect(settings.resolved_db_path)
+    try:
+        repo.upsert_codificador(conn, id="humano:segundo", tipo="humano", rotulo="Segundo")
+        # duas unidades pareáveis — com só uma, a lib krippendorff divide 0/0 (ver
+        # test_agreement.py::test_alpha_nominal_unica_unidade_pareavel_nao_retorna_nan)
+        for evento_id in (seeded["evento_id"], seeded["evento_id_2"]):
+            repo.inserir_codificacao(
+                conn,
+                evento_id=evento_id,
+                camada="A",
+                valor="greve_total",
+                codificador_id="pipeline:deepseek/v4-flash",
+                codebook_versao="0.0.0-scaffold",
+                criado_em=_agora(),
+            )
+            repo.inserir_codificacao(
+                conn,
+                evento_id=evento_id,
+                camada="A",
+                valor="greve_total",
+                codificador_id="humano:segundo",
+                codebook_versao="0.0.0-scaffold",
+                criado_em=_agora(),
+            )
+    finally:
+        conn.close()
+
+    r = client.get("/concordancia")
+    assert r.status_code == 200
+    assert "1.000" in r.text  # acordo perfeito entre pipeline e o segundo codificador
+
+
+def test_fontes_reporta_saude_e_funil(client: TestClient) -> None:
+    r = client.get("/fontes")
+    assert r.status_code == 200
+    assert "uni-global" in r.text

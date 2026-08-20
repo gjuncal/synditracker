@@ -1,0 +1,106 @@
+# Registro de fontes — SyndiTracker, tema "sindical" (Fase 1: campanha-âncora Amazon).
+#
+# Regra: só entra fonte VERIFICADA manualmente (ver DESIGN.md §3). Nada de URL "provável".
+# Fontes descritas no DESIGN.md §2 sem endpoint concreto verificado (DIEESE SAG, OECD NCP,
+# EC/ILO TCA, ILO NORMLEX, GDELT) ficam de fora até M2/Fase 3, quando os adaptadores de
+# `ingest/tier4_structured/` forem implementados e cada URL checada manualmente.
+#
+# `ativa: false` = registrada mas sem adaptador funcional ainda; `ingest` deve pulá-la e
+# `doctor` deve reportá-la como pendente, nunca falhar silenciosamente.
+
+version: 1
+
+defaults:
+  user_agent: "SyndiTracker/0.1 (pesquisa academica; contato: juncalguilherme@gmail.com)"
+  rate_limit_rps: 1.0
+  respeitar_robots: true
+
+fontes:
+  - slug: uni-global
+    url: https://uniglobalunion.org/feed/
+    publisher: "UNI Global Union"
+    tier: 1
+    nivel: internacional
+    idioma: en
+    cadencia_h: 6
+    notas: >
+      RSS 2.0 válido em /feed/, com category, pubDate, content:encoded (WordPress).
+      Verificado ago/2026 — DESIGN.md §3.
+
+  - slug: itf
+    url: https://www.itfglobal.org/en/rss/feed
+    publisher: "International Transport Workers' Federation (ITF)"
+    tier: 1
+    nivel: internacional
+    idioma: en
+    cadencia_h: 6
+    metadados_extra: [setor, tema, regiao]
+    notas: >
+      Feed em /en/rss/feed, 100 itens. Reverificado ago/2026 (M2): NÃO há tag
+      <category> nem content:encoded — o corpo completo do artigo e os metadados de
+      setor/região/in-focus vêm embutidos como HTML escapado dentro de <description>
+      (divs com classes field-field_sector, field-field_region etc.). trafilatura extrai
+      o texto corrido normalmente; extração de tag estruturada fica para milestone
+      futuro (parsing dedicado desses divs), não é feita no M2.
+
+  - slug: labourstart
+    url: https://www.labourstart.org/rss/labourstart.xml
+    publisher: "LabourStart"
+    tier: 1
+    nivel: internacional
+    idioma: en
+    cadencia_h: 3
+    notas: >
+      CORRIGIDO no M2: a URL originalmente registrada (/rdf/) é uma página HTML de
+      listagem de feeds, não um feed em si — /rss/labourstart.xml é o feed real de
+      "Top stories" (verificado ago/2026, RSS 2.0 válido, 15 itens). O <description>
+      de cada item é só um stub ("LabourStart headline - Source: X"), sem corpo —
+      ingest/tier1_rss.py precisa buscar o link de origem para extrair o texto real.
+      LIMITAÇÃO ESTRUTURAL medida em teste real (M2): como o LabourStart agrega links
+      para sites de terceiros variados (ONGs, imprensa, podcasts), uma fração deles
+      (~25-30% na amostra testada em ago/2026) bloqueia coleta via robots.txt — o
+      sistema respeita isso corretamente (não é bug, é a política de scraping do
+      próprio projeto) e o `documento` fica sem `texto`, mas com `titulo` (o headline
+      já é sinal real, sobrevive). Não contornar; documentar como viés desta fonte.
+      Ver também o fonte irmã `labourstart-pt`.
+
+  - slug: labourstart-pt
+    url: https://www.labourstart.org/rss/labourstart.pt.xml
+    publisher: "LabourStart (Português)"
+    tier: 1
+    nivel: internacional
+    idioma: pt
+    cadencia_h: 6
+    notas: >
+      Feed real por idioma do mesmo agregador (ver nota de `labourstart`) — rota
+      concreta para o maior buraco de recall do projeto (sindicato local BR sem site
+      próprio). Verificado ago/2026: HTTP 200, content-type/etag/last-modified válidos,
+      mas 0 bytes no momento da verificação — feed existe e funciona, só está sem item
+      publicado agora. Mantida ativa: vazio é estado de conteúdo, não falha de fetch.
+
+  - slug: industriall
+    url: https://www.industriall-union.org/search?sort=latest
+    publisher: "IndustriALL Global Union"
+    tier: 3
+    nivel: internacional
+    idioma: en
+    adapter: industriall
+    ativa: true
+    plano:
+      tier: 3
+      adapter: industriall
+      limite_paginas: 3
+    metadados_extra: [empresa, setor, regiao]
+    notas: >
+      REVERIFICADO em 2026-08-05 (IMPLEMENTACAO_DESCOBERTA.md §5/§7.3, adaptador
+      ingest/adapters/industriall.py): /rss.xml segue 404, mas enumerar /wp-json/
+      revelou 283 rotas WordPress, entre elas o custom post type real
+      /wp-json/wp/v2/article — JSON válido, sem chave, com title/date/content/link/slug
+      E as taxonomias estruturadas companies/sectors/regions/issues/article_tags
+      (mesmo tipo de metadado "de graça" que o ITF já dava via HTML). O endpoint
+      genérico /wp-json/wp/v2/posts existe mas devolve lista vazia — o tipo de post
+      usado não é o default, achado só pela enumeração de rotas, não pelo chute óbvio.
+      `link` da API aponta para o domínio de staging (admin.industriall-union.org); a
+      URL pública é reconstruída a partir de `slug` e verificada retornando 200.
+      Playwright NUNCA foi necessário — é o resultado que a regra "JSON antes de JS"
+      existe para produzir.

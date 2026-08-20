@@ -1,0 +1,25 @@
+{
+  "id": "2023-11-it-greve-armazem",
+  "documento_texto": "Amazon warehouse workers in Italy went on strike on Black Friday, 24 November 2023, part of the second annual Make Amazon Pay day of action coordinated across more than 30 countries.",
+  "documento_titulo": "Greve em armazém da Amazon na Itália",
+  "documento_idioma": "en",
+  "fonte_url": "https://uniglobalunion.org/news/makeamazonpay2023/",
+  "fonte_publisher": "UNI Global Union",
+  "data_publicacao": "2023-11-24",
+  "tier1_esperado": true,
+  "tier2_esperado": {
+    "tipo_repertorio": "greve_total",
+    "data_evento": "2023-11-24",
+    "paises": [
+      "IT"
+    ],
+    "organizacoes_atores": [],
+    "empresas_alvo": [
+      "Amazon"
+    ],
+    "resumo": "Greve em armazém da Amazon na Itália, Black Friday de 2023.",
+    "spans_evidencia": [],
+    "confianca": 1.0
+  },
+  "notas_verificacao": "Sindicato específico não nomeado na fonte lida."
+}

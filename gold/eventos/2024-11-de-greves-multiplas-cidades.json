@@ -1,0 +1,36 @@
+{
+  "id": "2024-11-de-greves-multiplas-cidades",
+  "documento_texto": "Ver.di called strikes at Amazon warehouses in Graben, Dortmund Werne, Bad Hersfeld, Leipzig, Koblenz and Rheinberg, Germany, on Black Friday, 25 November 2024, part of the third annual Make Amazon Pay day of action. UNI Global Union General Secretary Christy Hoffman said 'Amazon's relentless pursuit of profit comes at a cost to workers, the environment and democracy.'",
+  "documento_titulo": "Ver.di convoca greves em vários armazéns na Alemanha",
+  "documento_idioma": "en",
+  "fonte_url": "https://uniglobalunion.org/news/map24/",
+  "fonte_publisher": "UNI Global Union",
+  "data_publicacao": "2024-11-25",
+  "tier1_esperado": true,
+  "tier2_esperado": {
+    "tipo_repertorio": "greve_total",
+    "data_evento": "2024-11-25",
+    "paises": [
+      "DE"
+    ],
+    "organizacoes_atores": [
+      {
+        "nome": "ver.di",
+        "nivel": "nacional"
+      }
+    ],
+    "empresas_alvo": [
+      "Amazon"
+    ],
+    "resumo": "Ver.di parou armazéns em 6 cidades alemãs na Black Friday de 2024, incluindo Bad Hersfeld e Leipzig, sítios da primeira greve de 2013.",
+    "spans_evidencia": [
+      {
+        "texto": "Amazon's relentless pursuit of profit comes at a cost to workers, the environment and democracy",
+        "inicio": 273,
+        "fim": 368
+      }
+    ],
+    "confianca": 1.0
+  },
+  "notas_verificacao": null
+}

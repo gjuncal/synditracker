@@ -1,0 +1,36 @@
+{
+  "id": "2025-11-de-greves-verdi",
+  "documento_texto": "Ver.di called strikes at Amazon warehouses in Germany during the Make Amazon Pay Day of action from 28 November to 1 December 2025, the fourth consecutive year of coordinated Black Friday action. UNI Global Union said 'Amazon has squashed workers' right to democracy on the job through unions.'",
+  "documento_titulo": "Ver.di convoca novas greves em armazéns na Alemanha",
+  "documento_idioma": "en",
+  "fonte_url": "https://uniglobalunion.org/news/make-amazon-pay-day-2025/",
+  "fonte_publisher": "UNI Global Union",
+  "data_publicacao": "2025-11-26",
+  "tier1_esperado": true,
+  "tier2_esperado": {
+    "tipo_repertorio": "greve_total",
+    "data_evento": "2025-11-28",
+    "paises": [
+      "DE"
+    ],
+    "organizacoes_atores": [
+      {
+        "nome": "ver.di",
+        "nivel": "nacional"
+      }
+    ],
+    "empresas_alvo": [
+      "Amazon"
+    ],
+    "resumo": "Ver.di parou armazéns da Amazon na Alemanha durante o Make Amazon Pay Day 2025, quarto ano consecutivo de ação coordenada.",
+    "spans_evidencia": [
+      {
+        "texto": "Amazon has squashed workers' right to democracy on the job through unions",
+        "inicio": 219,
+        "fim": 292
+      }
+    ],
+    "confianca": 1.0
+  },
+  "notas_verificacao": null
+}

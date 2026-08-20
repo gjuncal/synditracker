@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Saúde das fontes{% endblock %}
+{% block content %}
+  <div class="page-head">
+    <div>
+      <h1>Saúde das fontes</h1>
+      <p>Taxa de extração vazia, último fetch e funil por tier — M2 exige &lt;5% de extração vazia por fonte.</p>
+    </div>
+  </div>
+
+  <div class="funnel" style="margin-bottom: var(--space-5)">
+    <div class="funnel-step"><span class="n">{{ funil.documentos_coletados }}</span><span class="label">Coletados</span></div>
+    <div class="funnel-step"><span class="n">{{ funil.passaram_tier0 }}</span><span class="label">Passaram Tier 0</span></div>
+    <div class="funnel-step"><span class="n">{{ funil.relevantes_tier1 }}</span><span class="label">Relevantes Tier 1</span></div>
+    <div class="funnel-step"><span class="n">{{ funil.viraram_evento }}</span><span class="label">Viraram evento</span></div>
+  </div>
+
+  <div class="card">
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Fonte</th><th>Tier</th><th>Idioma</th><th>Status</th><th>Último fetch</th>
+            <th>Docs</th><th>Extração vazia</th><th>Tier0→Tier1→Evento</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for f in saude %}
+          <tr>
+            <td><strong>{{ f.slug }}</strong><br /><span class="meta" style="color: var(--text-muted); font-size: 0.78rem">{{ f.publisher }}</span></td>
+            <td class="mono">{{ f.tier }}</td>
+            <td class="mono">{{ f.idioma }}</td>
+            <td><span class="pill {{ 'pill--ratificado' if f.ativa else 'pill--rejeitado' }}">{{ "ativa" if f.ativa else "inativa" }}</span></td>
+            <td class="mono">{{ f.ultimo_fetch[:16] if f.ultimo_fetch else "nunca" }}</td>
+            <td class="mono">{{ f.total_documentos }}</td>
+            <td style="min-width: 140px">
+              <div class="bar {{ 'warn' if f.taxa_extracao_vazia > 0.05 else '' }}"><span style="width: {{ (f.taxa_extracao_vazia * 100)|round(1) }}%"></span></div>
+              <span class="mono" style="font-size: 0.78rem">{{ "%.1f"|format(f.taxa_extracao_vazia * 100) }}%</span>
+            </td>
+            <td class="mono">{{ f.passaram_tier0 }} → {{ f.relevantes_tier1 }} → {{ f.viraram_evento }}</td>
+          </tr>
+          {% endfor %}
+          {% if not saude %}
+          <tr><td colspan="8" class="empty-note">Nenhuma fonte no registro — rode `synditracker init`.</td></tr>
+          {% endif %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+{% endblock %}
