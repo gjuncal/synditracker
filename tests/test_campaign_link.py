@@ -215,3 +215,19 @@ def test_chave_alvo_valida_campos_obrigatorios_por_tipo() -> None:
     with pytest.raises(ValueError, match="pais"):
         ChaveAlvo(tipo="estado")
     ChaveAlvo(tipo="nenhum")  # não levanta
+
+
+def test_evento_com_data_ilegivel_fica_de_fora_sem_derrubar_o_estagio() -> None:
+    """Regressão de 2026-08-25: uma data com precisão parcial gravada por um LLM
+    ("2025-07") derrubava a cadeia inteira da UI em `date.fromisoformat`. Campanha é
+    definida por janela temporal (CLAUDE.md, decisão travada nº 3), então evento sem
+    data situável não entra no agrupamento — mas os outros continuam sendo agrupados."""
+    e1 = _evento_empresa(1, 100, "2025-11-28", "BR", frozenset({UNI, LOCAL_BR}))
+    e2 = _evento_empresa(2, 100, "2025-11-28", "DE", frozenset({UNI, LOCAL_DE}))
+    ruim = _evento_empresa(3, 100, "2025-11", "FR", frozenset({UNI}))
+
+    propostas = propor_campanhas([e1, e2, ruim])
+
+    agrupados = {eid for p in propostas for eid in p.evento_ids}
+    assert 3 not in agrupados, "evento com data ilegível não deveria ser agrupado"
+    assert {1, 2} <= agrupados, "os eventos válidos continuam formando campanha"

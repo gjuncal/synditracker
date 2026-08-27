@@ -74,3 +74,45 @@ def test_parece_listagem_itf_com_relacionados_tambem_detecta() -> None:
 
 def test_parece_listagem_industriall_home_sem_estrutura() -> None:
     assert parece_listagem(_doc("industriall_listing.html")) is False
+
+
+def test_parece_listagem_industriall_busca_dez_artigos_sem_time() -> None:
+    """Regressão da primeira varredura real (2026-08-27).
+
+    A página de busca do IndustriALL tem 10 `<article>` e ZERO `<time datetime>` — a
+    data é texto puro ("27 August, 2026"). A heurística antiga exigia `<time>` em 70%
+    dos artigos, disse "não é listagem", e a varredura tratou a página inteira como UM
+    artigo: o trafilatura concatenou 10 notícias e o Sorter produziu **um** evento com
+    países `AM,DE,TR` — três ações sem relação nenhuma fundidas numa só. Decisão travada
+    nº 2 (`Evento ≠ Documento`) violada de dentro para fora.
+
+    Cada `<article>` aqui está DENTRO de um `<a>`, não o contém — por isso a detecção
+    olha o ancestral imediato, além do descendente e do título próprio."""
+    doc = _doc("industriall_search_listing.html")
+    assert len(doc.xpath("//article")) == 10
+    assert doc.xpath("//time[@datetime]") == []
+    assert parece_listagem(doc) is True
+
+
+def test_pagina_de_artigo_unico_nao_vira_listagem() -> None:
+    """Contra-prova: relaxar a heurística não pode transformar artigo em listagem. Um
+    `<article>` só, por mais links que tenha no corpo, continua sendo um artigo."""
+    doc = lxml_html.fromstring(
+        b"<html><body><article><h1>Greve na fabrica</h1>"
+        b"<p>Texto com <a href='/a'>um</a> e <a href='/b'>dois</a> links.</p>"
+        b"</article></body></html>"
+    )
+    assert parece_listagem(doc) is False
+
+
+def test_tres_secoes_sem_titulo_nem_link_nao_e_listagem() -> None:
+    """`<article>` usado como divisão de um texto corrido — sem título próprio e sem
+    link — não é item de lista."""
+    doc = lxml_html.fromstring(
+        b"<html><body>"
+        b"<article><p>parte um</p></article>"
+        b"<article><p>parte dois</p></article>"
+        b"<article><p>parte tres</p></article>"
+        b"</body></html>"
+    )
+    assert parece_listagem(doc) is False

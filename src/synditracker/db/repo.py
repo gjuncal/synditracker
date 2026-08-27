@@ -87,14 +87,42 @@ class FonteDB:
     etag: str | None
     last_modified: str | None
     plano: str = "{}"
+    cadencia_h: int = 24
+    ultimo_fetch: str | None = None
 
 
-def fontes_ativas_por_tier(conn: sqlite3.Connection, tier: int) -> list[FonteDB]:
-    rows = conn.execute(
-        "SELECT id, slug, url, publisher, idioma, tier, etag, last_modified, plano "
-        "FROM fonte WHERE tier = ? AND ativa = 1 ORDER BY slug",
-        (tier,),
-    ).fetchall()
+def fontes_ativas_por_tier(
+    conn: sqlite3.Connection, tier: int, *, vencidas_em: str | None = None
+) -> list[FonteDB]:
+    """`vencidas_em` (ISO-8601 UTC) liga o respeito à `cadencia_h`: só volta fonte cujo
+    `ultimo_fetch` já ficou mais velho que a própria cadência, ou que nunca foi buscada.
+
+    Ficou desligado por default de propósito. Quem digita `ingest` no terminal, ou
+    clica "Buscar novidades", está pedindo AGORA — sobrepor isso com a cadência seria
+    o botão mentir. A cadência é a política da coleta desassistida (jobs/agendador.py),
+    onde ninguém está pedindo nada e a única defesa contra bater de hora em hora num
+    feed que publica uma vez por dia é esta.
+
+    A comparação é em `julianday`, não em string: `ultimo_fetch` é gravado por
+    `datetime.now(UTC).isoformat()`, que traz microssegundos e sufixo de fuso, e um
+    `<=` textual contra um limite formatado erraria por causa da largura diferente do
+    campo. `julianday` normaliza os dois lados (verificado: parseia tanto
+    `...T07:37:31.700355+00:00` quanto `...T10:00:00`) e devolve NULL no que não
+    parseia — daí o `IS NULL` explícito, senão uma data corrompida excluiria a fonte
+    da coleta para sempre, em silêncio.
+    """
+    sql = (
+        "SELECT id, slug, url, publisher, idioma, tier, etag, last_modified, plano, "
+        "cadencia_h, ultimo_fetch FROM fonte WHERE tier = ? AND ativa = 1"
+    )
+    params: list[object] = [tier]
+    if vencidas_em is not None:
+        sql += (
+            " AND (ultimo_fetch IS NULL OR julianday(ultimo_fetch) IS NULL"
+            " OR julianday(?) - julianday(ultimo_fetch) >= cadencia_h / 24.0)"
+        )
+        params.append(vencidas_em)
+    rows = conn.execute(sql + " ORDER BY slug", params).fetchall()
     return [
         FonteDB(
             id=row["id"],
@@ -106,6 +134,8 @@ def fontes_ativas_por_tier(conn: sqlite3.Connection, tier: int) -> list[FonteDB]
             etag=row["etag"],
             last_modified=row["last_modified"],
             plano=row["plano"],
+            cadencia_h=row["cadencia_h"],
+            ultimo_fetch=row["ultimo_fetch"],
         )
         for row in rows
     ]
@@ -335,6 +365,19 @@ def finalizar_varredura(
     )
 
 
+def contar_varreduras(conn: sqlite3.Connection) -> int:
+    """Quantas varreduras já foram iniciadas — é o número da RODADA para
+    `discover/queries.gerar`, que rotaciona `rotacao_paises` por rodada.
+
+    Derivar do histórico em vez de guardar um contador próprio: uma tabela a menos, e
+    o número fica coerente com o que aconteceu de fato mesmo se alguém apagar linhas.
+    Antes disso, `cli.py` passava `rodada=0` fixo e `paises[0 % 20]` devolvia o Brasil
+    para sempre — 19 dos 20 países da rotação nunca eram consultados.
+    """
+    row = conn.execute("SELECT COUNT(*) AS n FROM varredura").fetchone()
+    return int(row["n"])
+
+
 def iniciar_run(conn: sqlite3.Connection, comando: str, iniciado_em: str) -> int:
     cursor = conn.execute(
         "INSERT INTO run (comando, iniciado_em, status) VALUES (?, ?, 'rodando')",
@@ -397,7 +440,22 @@ def _documentos_com_filtro(
 def documentos_pendentes_tier0(
     conn: sqlite3.Connection, *, limit: int | None = None
 ) -> list[DocumentoDB]:
-    return _documentos_com_filtro(conn, condicao="d.tier0_passou IS NULL", limit=limit)
+    """Só documento de ROTINA (`varredura_id IS NULL`).
+
+    O Tier 0 usa `gazetteer.yaml`, a peneira restrita à vertical Amazon. Documento
+    vindo da varredura global já passou pelo Tier 0-D (bem mais largo) e pertence ao
+    Sorter — que existe (`sort/`) mas ainda não tem estágio que o chame. Sem este
+    filtro, o Tier 0 reprovava esses documentos em silêncio, e desde a coleta
+    automática (2026-08-26) isso passou a acontecer SOZINHO: o ciclo roda o Tier 0 sem
+    ninguém pedir e apaga o resultado de uma varredura sem erro visível.
+
+    A consequência de excluí-los é intencional: eles ficam com `tier0_passou IS NULL`
+    até `process --stage sort` existir. Parado e visível é melhor que processado pelo
+    filtro errado.
+    """
+    return _documentos_com_filtro(
+        conn, condicao="d.tier0_passou IS NULL AND d.varredura_id IS NULL", limit=limit
+    )
 
 
 def marcar_tier0(conn: sqlite3.Connection, documento_id: int, *, passou: bool) -> None:
@@ -413,6 +471,76 @@ def documentos_pendentes_tier1(
         conn,
         condicao="d.tier0_passou = 1 AND d.tier1_relevante IS NULL",
         limit=limit,
+    )
+
+
+def documentos_pendentes_sort(
+    conn: sqlite3.Connection, *, limit: int | None = None
+) -> list[DocumentoDB]:
+    """O espelho de `documentos_pendentes_tier0`: só documento de VARREDURA.
+
+    Os dois filtros juntos particionam a fila sem sobreposição e sem buraco — rotina vai
+    para o Tier 0 (peneira Amazon), varredura vem para cá (Sorter, taxonomia global do
+    codebook). Antes desta função existir, o lado da varredura ficava parado para
+    sempre: `sweep` gravava com `tier0_passou IS NULL` e nenhum estágio lia."""
+    return _documentos_com_filtro(
+        conn, condicao="d.tier0_passou IS NULL AND d.varredura_id IS NOT NULL", limit=limit
+    )
+
+
+def marcar_sort(
+    conn: sqlite3.Connection,
+    documento_id: int,
+    *,
+    e_acao_sindical: bool,
+    confianca: float,
+) -> None:
+    """Grava o veredito do Sorter nas MESMAS colunas do caminho de rotina.
+
+    `tier0_passou` e `tier1_relevante` recebem o mesmo valor de propósito: para um
+    documento de varredura, o Sorter faz numa chamada o que rotina faz em duas (peneira
+    + triagem). Reaproveitar as colunas mantém o funil de `repo.funil_geral` somando
+    documento de rotina e de descoberta sem precisar de um segundo funil paralelo —
+    que divergiria."""
+    conn.execute(
+        "UPDATE documento SET tier0_passou = ?, tier1_relevante = ?, tier1_confianca = ? "
+        "WHERE id = ?",
+        (int(e_acao_sindical), int(e_acao_sindical), confianca, documento_id),
+    )
+
+
+def definir_alvo_evento(conn: sqlite3.Connection, evento_id: int, alvo_id: int) -> None:
+    """Liga o evento ao `alvo` polimórfico (PRECOLETA.md §6.2).
+
+    `evento.alvo_id` existe desde o M2.7 e, como `rota`, **nunca foi escrito por
+    ninguém** — o Tier 2 de rotina só sabe gravar empresa, via `evento_alvo`. Para a
+    descoberta global isso não serve: boa parte da ação sindical do mundo não tem
+    empresa nomeada (greve setorial, queixa contra um Estado), e jogar fora o
+    `tipo='setor'`/`'estado'` que o Sorter extraiu deixaria esses eventos sem alvo
+    nenhum — que é a decisão travada nº 7 alterada sendo desfeita na prática."""
+    conn.execute("UPDATE evento SET alvo_id = ? WHERE id = ?", (alvo_id, evento_id))
+
+
+def marcar_roteamento_evento(
+    conn: sqlite3.Connection,
+    evento_id: int,
+    *,
+    rota: str,
+    confianca_crua: float,
+    confianca_calibrada: float,
+    vertical_foco: bool,
+) -> None:
+    """Preenche as colunas que o M2.7 criou em `evento` e que, até a onda 3.2, **nenhum
+    código jamais escreveu** — `confianca_crua`, `confianca_calibrada`, `rota` e
+    `vertical_foco` existiam no schema desde 2026-08 esperando por este estágio.
+
+    É por isso que `v_proveniencia` faz `COALESCE(rota, 'humano')`: sem ninguém
+    escrevendo, todo evento contava como humano, e o rodapé de proveniência do painel
+    exibia um número que não distinguia nada."""
+    conn.execute(
+        "UPDATE evento SET rota = ?, confianca_crua = ?, confianca_calibrada = ?, "
+        "vertical_foco = ? WHERE id = ?",
+        (rota, confianca_crua, confianca_calibrada, int(vertical_foco), evento_id),
     )
 
 

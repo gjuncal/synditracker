@@ -19,6 +19,17 @@ from py3langid.langid import MODEL_FILE, LanguageIdentifier
 _CONFIANCA_MINIMA_UNICO = 0.65
 _TEXTO_MINIMO = 20
 
+# Fração máxima de U+FFFD (o caractere de substituição) tolerada antes de recusar a
+# detecção. Existe porque o guarda de confiança NÃO protege contra texto corrompido:
+# medido em 2026-08-26, uma página árabe decodificada com o encoding errado tinha 59,9%
+# do texto em U+FFFD e o classificador respondeu `zh` com confiança **1,00**. Confiança
+# alta sobre lixo é o pior caso possível aqui — `documento.idioma` é campo obrigatório
+# para documentar viés de cobertura (CLAUDE.md), então um valor errado é pior que
+# nenhum. 5% é folgado: texto sadio mede 0%, e um punhado de caracteres exóticos mal
+# decodificados numa página legítima não deve derrubar a detecção.
+_MAXIMO_CARACTERES_SUBSTITUICAO = 0.05
+_CARACTERE_SUBSTITUICAO = "�"
+
 # `norm_probs=True` é o que torna o score uma probabilidade de verdade (soma 1 entre
 # idiomas), em vez da log-probabilidade não normalizada que `py3langid.classify()`
 # devolve por padrão — medido nesta sessão: com o padrão, uma frase inequívoca em
@@ -34,8 +45,21 @@ class DeteccaoIdioma:
     confianca: float
 
 
+def fracao_corrompida(texto: str) -> float:
+    """Fração do texto que é caractere de substituição — sinal de decodificação com o
+    encoding errado. Público porque quem coleta pode querer reportar isso como métrica
+    de qualidade da fonte, não só usá-lo como guarda aqui dentro."""
+    if not texto:
+        return 0.0
+    return texto.count(_CARACTERE_SUBSTITUICAO) / len(texto)
+
+
 def detectar(texto: str) -> DeteccaoIdioma:
     if not texto or len(texto.strip()) < _TEXTO_MINIMO:
+        return DeteccaoIdioma(idioma=None, confianca=0.0)
+    if fracao_corrompida(texto) > _MAXIMO_CARACTERES_SUBSTITUICAO:
+        # Recusa ANTES de classificar: o classificador daria uma resposta confiante e
+        # errada, e `confianca` não distingue as duas coisas.
         return DeteccaoIdioma(idioma=None, confianca=0.0)
     codigo, probabilidade = _IDENTIFICADOR.classify(texto)
     confianca = float(probabilidade)

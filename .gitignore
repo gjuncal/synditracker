@@ -32,3 +32,9 @@ htmlcov/
 /DASHBOARD.md
 /PRECOLETA.md
 /IMPLEMENTACAO_DESCOBERTA.md
+/MELHORIAS_DESCOBERTA.md
+
+# Artefatos locais do Claude Code — `launch.json` É rastreado (define como subir a
+# UI), o resto é ruído de máquina.
+.claude/worktrees/
+.claude/*.bak-*

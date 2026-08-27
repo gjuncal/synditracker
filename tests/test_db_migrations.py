@@ -16,9 +16,10 @@ def test_init_aplica_todas_as_migracoes_em_ordem(tmp_path: Path) -> None:
     aplicadas = apply_migrations(conn)
     # 004 fica reservada para M2.8 (memória de recorrência), GATEADA — não implementada
     # ainda (CLAUDE.md decisão travada #9). O gap é intencional, não um buraco.
-    assert aplicadas == [1, 2, 3, 5]
+    # 006 corrige v_cobertura_idioma (agrupa por documento.idioma, não fonte.idioma).
+    assert aplicadas == [1, 2, 3, 5, 6]
     versoes = {row["versao"] for row in conn.execute("SELECT versao FROM schema_version")}
-    assert versoes == {1, 2, 3, 5}
+    assert versoes == {1, 2, 3, 5, 6}
     conn.close()
 
 

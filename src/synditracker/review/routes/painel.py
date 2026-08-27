@@ -16,10 +16,19 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, StreamingResponse
 
 from synditracker.coding import agreement
+from synditracker.coding.codebook import Codebook
 from synditracker.db import repo
 from synditracker.review.deps import get_conn, get_templates
 from synditracker.review.painel import metrics
-from synditracker.review.painel.charts import ItemBarra, barra_horizontal, serie_temporal
+from synditracker.review.painel.charts import (
+    ItemBarra,
+    ItemEmpilhado,
+    Segmento,
+    barra_empilhada,
+    barra_horizontal,
+    legenda_segmentos,
+    serie_temporal,
+)
 from synditracker.sample.qa import RelatorioQA, VereditoQA, taxa_erro_ponderada
 
 router = APIRouter(prefix="/painel")
@@ -42,12 +51,31 @@ def pulso(request: Request, conn: sqlite3.Connection = Depends(get_conn)) -> HTM
     ultima = metrics.ultima_varredura(conn)
     saldo_idioma = metrics.saldo_cobertura_idioma(conn)
 
+    repertorios = metrics.repertorio_por_origem(conn)
+    transnacional = metrics.saldo_transnacional(conn)
+    rota = metrics.rota_de_entrada(conn)
+
     grafico_serie = serie_temporal([(p.semana, p.n) for p in semanas])
     grafico_dominios = barra_horizontal(
         [ItemBarra(rotulo=d.dominio, valor=d.documentos) for d in dominios]
     )
     grafico_idiomas = barra_horizontal(
         [ItemBarra(rotulo=s.idioma, valor=s.docs) for s in saldo_idioma[:10]]
+    )
+    # Empilhada e não simples: a barra tem que responder "quantos disso um humano
+    # ratificou?" sem o leitor precisar procurar o rodapé (DASHBOARD.md §2).
+    rotulos = _rotulos_de_repertorio(request)
+    grafico_repertorio = barra_empilhada(
+        [
+            ItemEmpilhado(
+                rotulo=rotulos.get(r.repertorio, r.repertorio),
+                segmentos=(
+                    Segmento("ratificado por humano", r.humano),
+                    Segmento("proposto por máquina", r.maquina),
+                ),
+            )
+            for r in repertorios
+        ]
     )
 
     return get_templates(request).TemplateResponse(
@@ -59,9 +87,29 @@ def pulso(request: Request, conn: sqlite3.Connection = Depends(get_conn)) -> HTM
             "grafico_serie": grafico_serie,
             "grafico_dominios": grafico_dominios,
             "grafico_idiomas": grafico_idiomas,
+            "grafico_repertorio": grafico_repertorio,
+            "legenda_repertorio": legenda_segmentos(
+                ["ratificado por humano", "proposto por máquina"]
+            ),
+            "repertorios": repertorios,
+            "transnacional": transnacional,
+            "rota_entrada": rota,
             "funil": repo.funil_geral(conn),
         },
     )
+
+
+def _rotulos_de_repertorio(request: Request) -> dict[str, str]:
+    """`id -> rotulo_pt` do codebook. O gráfico é para o pesquisador ler, não para ele
+    traduzir `coalizao_com_ong` de cabeça.
+
+    Sem `getattr` defensivo de propósito: a primeira versão disto encadeava
+    `getattr(codebook, "camada_a").categorias` — caminho que não existe (`camada_a` é
+    `list[ItemCamadaA]` direto em `Codebook`) — e o fallback devolvia id cru em toda
+    linha, para sempre, sem erro nenhum. Acessar o atributo de verdade faz um caminho
+    errado quebrar na hora."""
+    codebook: Codebook = request.app.state.codebook
+    return {item.id: item.rotulo_pt for item in codebook.camada_a}
 
 
 @router.get("/qualidade", response_class=HTMLResponse)

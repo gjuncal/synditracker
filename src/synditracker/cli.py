@@ -8,6 +8,8 @@ milestone correspondente (§7), nunca fingido.
 from __future__ import annotations
 
 import sys
+import threading
+import time
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import NoReturn
@@ -29,10 +31,11 @@ from synditracker.db.connection import connect
 from synditracker.db.migrate import apply_migrations
 from synditracker.db.repo import table_counts
 from synditracker.discover.frontier import registrar_alvo
+from synditracker.discover.gdelt import sourcelang_para
 from synditracker.discover.queries import ConsultasError, load_consultas
 from synditracker.discover.queries import gerar as gerar_consultas
 from synditracker.discover.sweep import executar as executar_sweep
-from synditracker.eval.harness import GoldEvento, avaliar_tier1, carregar_gold
+from synditracker.eval.harness import GoldEvento, carregar_gold
 from synditracker.extract.ladder import extrair as extrair_ladder
 from synditracker.filter.gazetteer import GazetteerError, load_gazetteer, load_gazetteer_descoberta
 from synditracker.ingest.fetch import Fetcher
@@ -40,12 +43,14 @@ from synditracker.ingest.registry import RegistryError, load_sources, sync_to_db
 from synditracker.ingest.store_raw import ler as ler_bruto
 from synditracker.ingest.urlnorm import dominio_de
 from synditracker.jobs import stages
+from synditracker.jobs.agendador import normalizar_intervalo as agendador_normalizar_intervalo
+from synditracker.jobs.runner import JobState
 from synditracker.jobs.stages import EstagioError
 from synditracker.llm.client import extract
-from synditracker.llm.router import RouterError, load_tiers, resolver_tier
-from synditracker.llm.schemas import TriagemResultado
+from synditracker.llm.router import RouterError, TierConfig, load_tiers, resolver_tier
+from synditracker.llm.schemas import ExtracaoEvento, TriagemResultado
 from synditracker.resolve.entities import seed_from_gazetteer
-from synditracker.settings import get_settings
+from synditracker.settings import Settings, get_settings
 
 app = typer.Typer(
     name="synditracker",
@@ -98,8 +103,17 @@ def init(
 
 
 @app.command()
-def doctor() -> None:
-    """Diagnóstico: banco, config, chaves de API. Primeiro comando a rodar quando algo quebra."""
+def doctor(
+    testar_provedores: bool = typer.Option(
+        False,
+        "--testar-provedores",
+        help="Manda uma consulta real a cada provedor de busca e reporta o que responde.",
+    ),
+) -> None:
+    """Diagnóstico: banco, config, chaves de API. Primeiro comando a rodar quando algo quebra.
+
+    Sem `--testar-provedores` não toca a rede — é checagem de configuração, e um doctor
+    que depende de internet mente sobre a causa quando a internet é o problema."""
     settings = get_settings()
     table = Table(title="synditracker doctor")
     table.add_column("Verificação")
@@ -166,15 +180,71 @@ def doctor() -> None:
     except RouterError as exc:
         table.add_row("tiers.yaml", f"[red]ERRO[/red] — {exc}")
 
+    provedores = ["gdelt", "bing"]
+    if settings.mediacloud_api_key:
+        provedores.insert(1, "mediacloud")
+    table.add_row(
+        "Provedores de busca (sweep)",
+        f"[green]{' -> '.join(provedores)}[/green]"
+        + ("" if settings.mediacloud_api_key else " [dim](sem chave do Media Cloud)[/dim]"),
+    )
+
     for nome, valor in (
         ("ANTHROPIC_API_KEY", settings.anthropic_api_key),
         ("DEEPSEEK_API_KEY", settings.deepseek_api_key),
         ("OPENROUTER_API_KEY", settings.openrouter_api_key),
+        ("MEDIACLOUD_API_KEY", settings.mediacloud_api_key),
     ):
         estado = "[green]definida[/green]" if valor else "[dim]não definida[/dim]"
         table.add_row(f"synditracker_{nome.lower()}", estado)
 
     console.print(table)
+
+    if testar_provedores:
+        _testar_provedores_de_busca(settings)
+
+
+def _testar_provedores_de_busca(settings: Settings) -> None:
+    """Consulta real, um provedor por vez. Existe porque a sessão de 2026-08-26 mostrou
+    que provedor de busca falha de formas que a configuração não revela: o GDELT respondeu
+    2 de 11 braços (429 e handshake TLS de até 52 s), e três defeitos sobreviveram meses
+    justamente por nunca terem tocado a API real (MELHORIAS_DESCOBERTA.md §4c)."""
+    import time
+
+    from synditracker.discover.sweep import provedores_padrao
+
+    consulta = 'repeat2:"sindicato" (greve OR paralisação)'
+    tabela = Table(title="provedores de busca — consulta real")
+    for coluna in ("Provedor", "Status", "Artigos", "Tempo", "Detalhe"):
+        tabela.add_column(coluna)
+
+    provedores = provedores_padrao(settings.mediacloud_api_key)
+    try:
+        for i, provedor in enumerate(provedores):
+            if i:
+                time.sleep(5)  # o GDELT pede uma requisição a cada 5 s
+            inicio = time.monotonic()
+            resultado = provedor.buscar(consulta, idioma="pt", maxrecords=10, timespan="30d")
+            cor = {"ok": "green", "429": "yellow"}.get(resultado.status, "red")
+            tabela.add_row(
+                provedor.nome,
+                f"[{cor}]{resultado.status}[/{cor}]",
+                str(len(resultado.artigos)),
+                f"{time.monotonic() - inicio:.1f}s",
+                (resultado.erro or "")[:60],
+            )
+    finally:
+        for provedor in provedores:
+            fechar = getattr(provedor, "close", None)
+            if callable(fechar):
+                fechar()
+
+    console.print(tabela)
+    if not settings.mediacloud_api_key:
+        console.print(
+            "[dim]Media Cloud fora da lista: sem chave. "
+            "Ver MELHORIAS_DESCOBERTA.md §4e para habilitar.[/dim]"
+        )
 
 
 @app.command()
@@ -183,6 +253,11 @@ def ingest(
     fonte: str | None = typer.Option(None, help="Slug de uma fonte específica"),
     desde: str | None = typer.Option(
         None, help="Backfill: YYYY-MM-DD. Sem isso, Tier 2/3 usam a janela de `plano.janela_dias`."
+    ),
+    respeitar_cadencia: bool = typer.Option(
+        False,
+        "--respeitar-cadencia",
+        help="Pula fonte cujo `cadencia_h` ainda não venceu (o que a coleta automática faz).",
     ),
 ) -> None:
     """Coleta documentos. Tier 1 (RSS/Atom, M2), Tier 2 (sitemap/listagem) e Tier 3
@@ -216,7 +291,8 @@ def ingest(
     conn = connect(settings.resolved_db_path)
     try:
         resultado = stages.rodar_ingest(
-            conn, settings, tier=tier, fonte_slug=fonte, desde=desde
+            conn, settings, tier=tier, fonte_slug=fonte, desde=desde,
+            respeitar_cadencia=respeitar_cadencia,
         )
     except EstagioError as exc:
         _print_estagio_error(exc)
@@ -318,14 +394,25 @@ def sweep(
     conn = connect(settings.resolved_db_path)
     agora = _agora()
 
+    # A rodada vem do histórico, não é fixa: `gerar_consultas` rotaciona
+    # `rotacao_paises` por rodada, e com `rodada=0` fixo o template que usa
+    # `sourcecountry:{pais}` consultava o Brasil e mais nada, para sempre.
+    rodada = repo.contar_varreduras(conn)
     consultas = gerar_consultas(
-        consultas_config, termos_genericos=gazetteer_descoberta.termos_genericos, rodada=0
+        consultas_config, termos_genericos=gazetteer_descoberta.termos_genericos, rodada=rodada
     )
     for consulta in consultas:
+        # A chave carrega o `sourcelang:` porque `alvo_fronteira.chave` é UNIQUE e é o
+        # texto da consulta. Sem isso, dois idiomas cujo braço tem o MESMO texto colidem
+        # e só um sobrevive — medido em 2026-08-26: 13 dos 91 braços gerados repetem o
+        # texto entre idiomas (`repeat2:"sindicato" (boicote OR ...)` sai igual em pt e
+        # es, porque "sindicato" é termo genérico nos dois). `gdelt.buscar` monta
+        # exatamente a mesma string final; só mudou onde ela é montada.
+        codigo = sourcelang_para(consulta.idioma)
         registrar_alvo(
             conn,
             tipo="consulta",
-            chave=consulta.texto,
+            chave=f"{consulta.texto} sourcelang:{codigo}" if codigo else consulta.texto,
             modalidade="consulta",
             idioma=consulta.idioma,
             criado_em=agora,
@@ -359,6 +446,7 @@ def sweep(
                 orcamento_fetches=orcamento_fetches,
                 orcamento_llm=orcamento_llm,
                 orcamento_revisao=orcamento_revisao,
+                mediacloud_api_key=settings.mediacloud_api_key,
                 k_alvos=k_alvos,
                 dry_run=dry_run,
             )
@@ -395,6 +483,23 @@ def sweep(
     table.add_row("Documentos novos", str(resultado.novos))
     table.add_row("Duplicados", str(resultado.duplicados))
     table.add_row("Erros", str(resultado.erros))
+    crescimento = resultado.alvos_verticais_novos + resultado.alvos_laterais_novos
+    table.add_row(
+        "Fronteira cresceu",
+        (f"[green]+{crescimento}[/green]" if crescimento else "[yellow]+0[/yellow]")
+        + f" (vertical {resultado.alvos_verticais_novos}, "
+        f"lateral {resultado.alvos_laterais_novos})",
+    )
+    if resultado.sucessos_por_provedor:
+        table.add_row(
+            "Respostas por provedor",
+            ", ".join(f"{k}={v}" for k, v in sorted(resultado.sucessos_por_provedor.items())),
+        )
+    if resultado.provedores_suspensos:
+        table.add_row(
+            "Provedores fora (429)",
+            f"[yellow]{', '.join(resultado.provedores_suspensos)}[/yellow]",
+        )
     console.print(table)
     if dry_run:
         console.print("[dim]--dry-run: nenhum fetch de item nem gravação foi feito.[/dim]")
@@ -407,7 +512,7 @@ def _agora() -> str:
 @app.command()
 def process(
     stage: str = typer.Option(
-        ..., help="tier0 | tier1 | tier2 | campaign | pra_b | pra_c"
+        ..., help="tier0 | tier1 | tier2 | sort | campaign | pra_b | pra_c"
     ),
     limit: int | None = typer.Option(None),
 ) -> None:
@@ -419,6 +524,8 @@ def process(
         _process_tier1(limit)
     elif stage == "tier2":
         _process_tier2(limit)
+    elif stage == "sort":
+        _process_sort(limit)
     elif stage == "campaign":
         _process_campaign()
     elif stage == "pra_b":
@@ -428,7 +535,7 @@ def process(
     else:
         console.print(
             f"[yellow]`process --stage {stage}` ainda não implementado[/yellow] — só "
-            "tier0, tier1, tier2, campaign, pra_b e pra_c existem até agora. "
+            "tier0, tier1, tier2, sort, campaign, pra_b e pra_c existem até agora. "
             "Ver IMPLEMENTATION_PLAN.md §7 e DESIGN.md §6."
         )
         raise typer.Exit(code=1)
@@ -525,6 +632,59 @@ def _process_campaign() -> None:
     )
 
 
+def _process_sort(limit: int | None) -> None:
+    """Sorter sobre documento de VARREDURA — taxonomia global do codebook, não a peneira
+    Amazon do Tier 0. É o estágio que faz a descoberta ir a algum lugar: antes dele,
+    `sweep` gravava e nada lia.
+
+    Imprime o CANÁRIO ao fim (decisão travada nº 9). Sem ele, o seletor apodrece em
+    silêncio: uma taxa de `outro` subindo significa que o Sorter deixou de reconhecer as
+    categorias e está empurrando a diferença para a fila humana — que é o recurso escasso
+    do projeto, não a folga."""
+    settings = get_settings()
+    conn = connect(settings.resolved_db_path)
+    try:
+        r = stages.rodar_sort(conn, settings, limit=limit)
+    except EstagioError as exc:
+        _print_estagio_error(exc)
+        conn.close()
+        raise typer.Exit(code=1) from exc
+    conn.close()
+
+    tabela = Table(title="process --stage sort")
+    tabela.add_column("Métrica")
+    tabela.add_column("Valor", justify="right")
+    tabela.add_row("Documentos de varredura", str(r.total))
+    tabela.add_row("São ação sindical", str(r.acao_sindical))
+    tabela.add_row("Descartados (não é ação sindical)", str(r.descartados))
+    tabela.add_row("Falharam", str(r.falha))
+    for destino in ("humano", "novidade", "proposto", "incerto"):
+        if destino in r.por_rota:
+            tabela.add_row(f"  → {destino}", str(r.por_rota[destino]))
+    tabela.add_row("Custo", f"US$ {r.custo_usd:.4f}")
+    console.print(tabela)
+
+    taxa = r.taxa_outro
+    if taxa is None:
+        return
+    if taxa > stages.LIMIAR_CANARIO_OUTRO:
+        console.print(
+            f"[yellow]CANÁRIO: {taxa:.0%} dos documentos com ação sindical caíram em "
+            f"'outro'[/yellow] (limiar {stages.LIMIAR_CANARIO_OUTRO:.0%}). O Sorter está "
+            "mandando para a fila humana mais do que o projeto revisa. Causa provável: "
+            "vocabulário do codebook não cobre o que a varredura está trazendo — ver os "
+            "clusters de novidade antes de aumentar o volume."
+        )
+    else:
+        console.print(f"[dim]Canário de novidade: {taxa:.0%} (limiar "
+                      f"{stages.LIMIAR_CANARIO_OUTRO:.0%}) — dentro do esperado.[/dim]")
+    if r.novidade_sem_descricao:
+        console.print(
+            f"[yellow]{r.novidade_sem_descricao} evento(s) em 'outro' sem "
+            "`descricao_do_tipo`[/yellow] — a detecção de novidade fica sem matéria-prima."
+        )
+
+
 def _process_pra_b(limit: int | None) -> None:
     """Camada B (recurso de poder) proposta por LLM, nível de evento. DESIGN.md §6:
     "Camadas B e C sempre com humano na alça" — isto insere `codificacao` com
@@ -564,6 +724,90 @@ def _process_pra_c(limit: int | None) -> None:
         f"({r.capacidades_presentes} capacidades marcadas presentes), {r.falha} falharam. "
         "Revisar em /campanhas/<id> antes de contar como codificação final."
     )
+
+
+def _rodar_cadeia_uma_vez(settings: Settings, *, respeitar_cadencia: bool) -> JobState:
+    """Roda a cadeia inteira na thread atual (sem JobManager: no terminal não há
+    segunda coisa acontecendo) e devolve o estado final para quem for imprimir."""
+    from synditracker.jobs import pipeline
+
+    estado = JobState(titulo="Coleta automática", etapas=pipeline.etapas_iniciais())
+    pipeline.rodar_cadeia_rotina(
+        estado, threading.Event(), settings, respeitar_cadencia=respeitar_cadencia
+    )
+    if estado.status == "rodando":  # a cadeia só deixa 'rodando' se saiu por caminho feliz
+        estado.status = "concluido"
+    return estado
+
+
+def _print_ciclo(estado: JobState) -> None:
+    table = Table(title=f"{estado.titulo} — {estado.status}")
+    for coluna in ("Etapa", "Situação", "Resultado"):
+        table.add_column(coluna)
+    for e in estado.etapas:
+        table.add_row(e.rotulo, _status_fmt("ok" if e.status == "concluida" else e.status),
+                      e.detalhe or "—")
+    console.print(table)
+    console.print(f"[dim]Custo do ciclo: US$ {estado.custo_usd:.4f}[/dim]")
+    for aviso in estado.avisos:
+        console.print(f"[yellow]{aviso}[/yellow]")
+    if estado.erro:
+        console.print(f"[red]{estado.erro}[/red]")
+
+
+@app.command()
+def auto(
+    once: bool = typer.Option(
+        False, "--once", help="Roda um ciclo e sai — a forma para Agendador de Tarefas/cron."
+    ),
+    intervalo_h: int = typer.Option(
+        6, "--intervalo-h", help="Em modo contínuo: horas entre um ciclo e o próximo (1 a 168)."
+    ),
+    ignorar_cadencia: bool = typer.Option(
+        False,
+        "--ignorar-cadencia",
+        help="Coleta de TODA fonte ativa, vencida ou não. Use só para forçar um ciclo.",
+    ),
+) -> None:
+    """Coleta automática no terminal: roda a cadeia de rotina inteira (coletar →
+    peneirar → triar → extrair → agrupar → codificar) sozinha.
+
+    Equivalente headless do botão "Buscar novidades" e da coleta automática da UI web,
+    para quem prefere agendar por fora (Agendador de Tarefas do Windows, cron) em vez
+    de deixar o programa aberto.
+
+    Por padrão respeita a `cadencia_h` de cada fonte, então rodar `--once` de hora em
+    hora não significa bater de hora em hora em todo mundo — cada fonte só é buscada
+    quando a frequência que ela declarou venceu. É isso que torna seguro agendar isto
+    num intervalo curto.
+    """
+    settings = get_settings()
+    respeitar = not ignorar_cadencia
+
+    if once:
+        estado = _rodar_cadeia_uma_vez(settings, respeitar_cadencia=respeitar)
+        _print_ciclo(estado)
+        raise typer.Exit(code=1 if estado.status == "erro" else 0)
+
+    horas = agendador_normalizar_intervalo(intervalo_h)
+    if horas != intervalo_h:
+        console.print(f"[yellow]--intervalo-h ajustado para {horas} (limites: 1 a 168).[/yellow]")
+    console.print(
+        f"[bold green]Coleta automática ligada[/bold green] — um ciclo a cada {horas} h. "
+        "[dim]Ctrl+C para parar.[/dim]"
+    )
+    try:
+        while True:
+            console.print(f"[dim]— ciclo em {_agora()} —[/dim]")
+            estado = _rodar_cadeia_uma_vez(settings, respeitar_cadencia=respeitar)
+            _print_ciclo(estado)
+            if estado.erro_codigo == "orcamento":
+                # Não encerra: o teto é mensal e a virada do mês destrava sozinha.
+                console.print("[yellow]Teto mensal alcançado — seguindo em espera.[/yellow]")
+            time.sleep(horas * 3600)
+    except KeyboardInterrupt:
+        console.print()
+        console.print("[dim]Coleta automática interrompida.[/dim]")
 
 
 @app.command()
@@ -680,11 +924,18 @@ def export(
 @app.command(name="eval")
 def eval_cmd(
     gold: Path = typer.Option(Path("gold/")),
-    stage: str = typer.Option("tier1", help="só tier1 existe até agora (M4)"),
+    stage: str = typer.Option("tier1", help="tier1 | tier2"),
+    concorrencia: int | None = typer.Option(
+        None, help="Chamadas simultâneas; default: SYNDITRACKER_CONCORRENCIA_LLM."
+    ),
 ) -> None:
-    """Compara o pipeline contra o gold standard (IMPLEMENTATION_PLAN.md §7 M0/M4)."""
-    if stage != "tier1":
-        console.print(f"[yellow]`eval --stage {stage}` ainda não implementado[/yellow] — só tier1.")
+    """Compara o pipeline contra o gold standard (IMPLEMENTATION_PLAN.md §7 M0/M4).
+
+    `--stage tier2` mede o que o CLAUDE.md manda medir e não presumir: aderência a
+    schema JSON e acerto de categoria do modelo barato.
+    """
+    if stage not in {"tier1", "tier2"}:
+        console.print(f"[yellow]`eval --stage {stage}` não existe[/yellow] — use tier1 ou tier2.")
         raise typer.Exit(code=1)
 
     eventos = carregar_gold(gold)
@@ -703,7 +954,19 @@ def eval_cmd(
         )
         raise typer.Exit(code=1)
 
-    tier1 = resolver_tier(load_tiers(settings.tiers_path), 1)
+    grau = concorrencia or settings.concorrencia_llm
+    tiers = load_tiers(settings.tiers_path)
+
+    if stage == "tier1":
+        _eval_tier1(eventos, settings, resolver_tier(tiers, 1), grau)
+    else:
+        _eval_tier2(eventos, settings, resolver_tier(tiers, 2), grau)
+
+
+def _eval_tier1(
+    eventos: list[GoldEvento], settings: Settings, tier1: TierConfig, grau: int
+) -> None:
+    from synditracker.eval.harness import avaliar_tier1
 
     def _classificar(evento: GoldEvento) -> bool:
         resultado = extract(
@@ -721,14 +984,90 @@ def eval_cmd(
         )
         return resultado.dado.e_acao_sindical
 
-    relatorio = avaliar_tier1(eventos, _classificar)
+    relatorio = avaliar_tier1(eventos, _classificar, concorrencia=grau)
     if relatorio.recall is not None:
         console.print(
             f"Tier 1 vs. gold: {relatorio.corretos}/{relatorio.total} corretos "
             f"(recall={relatorio.recall:.1%})"
         )
-    if relatorio.falhas:
-        console.print(f"[yellow]Falhas:[/yellow] {', '.join(relatorio.falhas)}")
+    if relatorio.discordancias:
+        console.print(f"[yellow]Discordou do gold:[/yellow] {', '.join(relatorio.discordancias)}")
+    _imprimir_erros(relatorio.erros)
+
+
+def _eval_tier2(
+    eventos: list[GoldEvento], settings: Settings, tier2: TierConfig, grau: int
+) -> None:
+    from synditracker.eval.harness import avaliar_tier2
+
+    com_esperado = [e for e in eventos if e.tier2_esperado is not None]
+    if not com_esperado:
+        console.print("[yellow]Nenhum evento do gold tem `tier2_esperado`.[/yellow]")
+        raise typer.Exit(code=1)
+
+    def _extrair(evento: GoldEvento) -> ExtracaoEvento:
+        resultado = extract(
+            ExtracaoEvento,
+            {
+                "idioma": evento.documento_idioma,
+                "titulo": evento.documento_titulo,
+                "texto": evento.documento_texto,
+            },
+            tier2,
+            prompt_nome=tier2.prompt,
+            prompts_dir=settings.prompts_dir,
+            api_key=settings.openrouter_api_key,
+            max_retries=tier2.max_retries,
+        )
+        return resultado.dado
+
+    relatorio = avaliar_tier2(com_esperado, _extrair, concorrencia=grau)
+
+    tabela = Table(title=f"Tier 2 vs. gold ({relatorio.total} eventos)")
+    tabela.add_column("Campo")
+    tabela.add_column("Acertos", justify="right")
+    tabela.add_column("Taxa", justify="right")
+    if relatorio.aderencia_schema is not None:
+        tabela.add_row(
+            "[bold]JSON válido (aderência a schema)[/bold]",
+            f"{relatorio.extraidos}/{relatorio.total}",
+            f"{relatorio.aderencia_schema:.1%}",
+        )
+    for campo in relatorio.campos:
+        taxa = campo.taxa
+        cor = "green" if taxa is not None and taxa >= 0.8 else "yellow"
+        tabela.add_row(
+            campo.campo,
+            f"{campo.acertos}/{campo.comparaveis}",
+            f"[{cor}]{taxa:.1%}[/{cor}]" if taxa is not None else "—",
+        )
+    console.print(tabela)
+
+    if relatorio.confusao_repertorio:
+        confusao = Table(title="Camada A — onde errou a categoria")
+        for coluna in ("Esperado", "Previsto", "n"):
+            confusao.add_column(coluna)
+        for esperado, previsto, n in relatorio.confusao_repertorio:
+            confusao.add_row(esperado, previsto, str(n))
+        console.print(confusao)
+
+    _imprimir_erros(relatorio.erros)
+    idiomas = {e.documento_idioma for e in com_esperado}
+    if idiomas == {"en"}:
+        console.print(
+            "[dim]Aviso de cobertura: os 30 documentos do gold são todos em inglês. "
+            "O risco de qualidade multilíngue declarado no CLAUDE.md NÃO é medido "
+            "aqui.[/dim]"
+        )
+
+
+def _imprimir_erros(erros: tuple[tuple[str, str], ...]) -> None:
+    """Erro de chamada é diagnóstico separado de discordância — ver `avaliar_tier1`."""
+    if not erros:
+        return
+    console.print(f"[red]{len(erros)} chamada(s) não completaram:[/red]")
+    for evento_id, mensagem in erros:
+        console.print(f"  [red]{evento_id}[/red]: {mensagem}")
 
 
 def _not_implemented(comando: str, milestone: str) -> NoReturn:

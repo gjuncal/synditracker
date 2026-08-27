@@ -90,15 +90,31 @@ termos_genericos:
     - confédération syndicale
     - assemblée des travailleurs
   de:
+    # Flexão enumerada de propósito: a fronteira direita continua valendo, então
+    # `gewerkschaft` não casa em "Gewerkschaften" (ver §6c). Composto é resolvido pelo
+    # código, flexão é resolvida aqui — é a divisão de trabalho declarada em
+    # `filter/tier0.py::IDIOMAS_QUE_COMPOEM`.
     - gewerkschaft
+    - gewerkschaften
     - gewerkschaftlich
     - gewerkschafter
     - gewerkschafterin
+    - gewerkschaftsbund
     - arbeitnehmer
     - arbeitnehmerinnen
+    - arbeiter
+    - arbeiterinnen
+    - beschäftigte          # a palavra que a imprensa alemã usa para "trabalhadores"
+    - beschäftigten
+    - belegschaft           # o quadro de pessoal de uma empresa
+    - belegschaften
     - tarifvertrag
+    - tarifverträge
     - tarifverhandlung
+    - tarifverhandlungen
     - betriebsrat
+    - betriebsräte
+    - personalrat           # equivalente do Betriebsrat no serviço público
     - dachverband
   it:
     - sindacato
@@ -112,27 +128,54 @@ termos_genericos:
     - federazione sindacale
     - confederazione sindacale
     - assemblea dei lavoratori
+  # Os cinco blocos abaixo foram revisados em 2026-08-26 (onda 2.1). Duas mudanças:
+  #
+  # 1. A palavra de GREVE saiu daqui (罢工/罷工, إضراب, हड़ताल, ধর্মঘট, mogok kerja).
+  #    Ela também está em `verbos_acao`, e a regra do Tier 0-D é
+  #    `(ator OU genérico) E verbo` — com o mesmo termo nos dois lados, UMA palavra
+  #    satisfazia a conjunção inteira e o `E` virava um `OU` disfarçado. Genérico é
+  #    substantivo de ATOR/TEMA ("sindicato", "trabalhadores"); greve é ação.
+  #    `tests/test_gazetteer_descoberta.py` prende a ausência de sobreposição.
+  #
+  # 2. Listas ampliadas de 3-4 para 6-7 termos, com vocabulário básico de ator/tema —
+  #    sem isso, tirar a palavra de greve teria REDUZIDO o recall desses idiomas em vez
+  #    de só corrigir a categoria.
   zh:
     - 工会
+    - 工會
     - 工人
-    - 罷工
-    - 罢工
+    - 劳工
+    - 勞工
+    - 职工
+    - 雇员
   ar:
     - نقابة
+    - نقابات
     - عمال
-    - إضراب
+    - عمالية
+    - اتحاد عمالي
+    - موظفون
   hi:
     - मजदूर संघ
     - ट्रेड यूनियन
-    - हड़ताल
+    - यूनियन
+    - मजदूर
+    - श्रमिक
+    - कर्मचारी
   bn:
     - ট্রেড ইউনিয়ন
+    - শ্রমিক ইউনিয়ন
     - শ্রমিক
-    - ধর্মঘট
+    - কর্মচারী
+    - মজুর
+    - শ্রমজীবী
   id:
     - serikat pekerja
     - serikat buruh
-    - mogok kerja
+    - serikat
+    - buruh
+    - pekerja
+    - karyawan
 
 # ─────────── Atores sindicais amplos — GUFs, confederações e centrais além da coalizão Amazon ───────────
 # `nivel` obrigatório (organizacao.nivel é NOT NULL — ver gazetteer.py). A lista de
@@ -267,14 +310,33 @@ verbos_acao:
     - protestation
     - syndicalisation
   de:
+    # `gewerkschaft` saiu daqui em 2026-08-27 (§6c). Era ator, não ação, e satisfazia
+    # os dois lados do `E` sozinha. Os termos abaixo são o que sustenta o alemão sem
+    # ela — sem esta ampliação, remover a palavra teria zerado o recall do idioma.
+    #
+    # Composto NÃO precisa entrar aqui: `filter/tier0.py` solta a fronteira esquerda
+    # para o alemão, então `streik` já casa em Warnstreik, Bahnstreik, Generalstreik,
+    # Poststreik. O que PRECISA entrar é flexão (a fronteira direita continua valendo)
+    # e palavra cujo núcleo fica à esquerda (streikaufruf, streikposten).
     - streik
     - streiks
+    - streiken
+    - streikt
+    - streikaufruf
+    - streikposten
+    - arbeitskampf          # o termo guarda-chuva alemão para conflito trabalhista
     - arbeitsniederlegung
+    - arbeitsniederlegungen
+    - urabstimmung          # votação de greve — precede toda greve legal na Alemanha
+    - ausstand              # greve, registro formal/jornalístico
     - boykott
     - protest
     - proteste
     - kundgebung
-    - gewerkschaft
+    - kundgebungen
+    - demonstration
+    - demonstrationen
+    - aktionstag
   it:
     - sciopero
     - scioperi
@@ -284,3 +346,118 @@ verbos_acao:
     - proteste
     - manifestazione
     - sindacalizzazione
+
+  # ─────────── Idiomas acrescentados em 2026-08-26 (onda 2.1, MELHORIAS_DESCOBERTA.md) ───────────
+  #
+  # PROVENIÊNCIA, porque isto não é conhecimento de quem escreveu o arquivo: os termos
+  # foram PROPOSTOS por LLM em tempo de configuração (duas gerações independentes, com
+  # enquadramentos diferentes) e depois filtrados. O critério:
+  #
+  #   1. termo que saiu nas DUAS gerações  -> entra (alta confiança);
+  #   2. termo que saiu em UMA e cuja glosa + manchete de exemplo confere -> entra;
+  #   3. termo que saiu em UMA e não confere -> DESCARTADO.
+  #
+  # A regra 3 descartou 12 termos que a primeira geração sozinha teria colocado aqui:
+  # `淅动` (não é palavra), `kursi panjang` ("banco comprido"), `tanam` ("plantar"),
+  # `নিদেশ` (grafia errada), `পিকিং` (o certo é পিকেটিং), `नारा` ("slogan" não é ação),
+  # `发动` e `मार्च` (genéricos demais — "मार्च" é também o mês de março).
+  # É o modo de falha que a literatura de destilação documenta para rótulo sintético, e
+  # ensemble é a mitigação que ela recomenda.
+  #
+  # PENDENTE DE RATIFICAÇÃO POR FALANTE NATIVO, sobretudo `hi` e `bn`: as manchetes de
+  # exemplo que o próprio modelo gerou nesses dois idiomas tinham erros de grafia
+  # (`দজले`, `डग`, `পবিশ`), o que é sinal de cobertura fraca. Os termos abaixo passaram
+  # na conferência de sentido, não numa conferência de uso real.
+  #
+  # NOTA sobre a duplicação com gazetteer.yaml: o cabeçalho deste arquivo pede "se editar
+  # um, editar o outro". Aqui a divergência é DELIBERADA — `gazetteer.yaml` é a peneira
+  # da vertical Amazon (`modo="alvo"`), 100% latina, e verbo em árabe ou chinês não tem
+  # o que fazer lá.
+  #
+  # Estes cinco idiomas dependem da correção de fronteira de palavra por escrita
+  # (filter/tier0.py, onda 1.5): em ar/zh o `\b` nunca casa, então sem ela nenhum termo
+  # abaixo teria efeito.
+
+  ar:
+    - إضراب                 # greve
+    - إضراب عام             # greve geral
+    - إضراب إنذاري          # greve de aviso
+    - احتجاج                # protesto
+    - اعتصام                # ocupação / sit-in
+    - تفاوض جماعي           # negociação coletiva
+    - توقف عن العمل         # paralisação
+    - شكوى جماعية           # queixa coletiva
+    - مسيرة                 # marcha
+    - مظاهرة                # manifestação
+    - مقاطعة                # boicote
+    - وقفة احتجاجية         # vigília de protesto
+
+  zh:
+    - 罢工                   # greve
+    - 停工                   # paralisação
+    - 抗议                   # protesto
+    - 示威                   # manifestação
+    - 游行                   # passeata
+    - 静坐                   # sit-in
+    - 集会                   # comício
+    - 堵门                   # bloqueio de portão
+    - 堵路                   # bloqueio de via
+    - 封锁                   # bloqueio
+    - 抵制                   # boicote
+    - 绝食                   # greve de fome
+    - 申诉                   # queixa formal
+    - 维权                   # defesa de direitos (uso corrente no contexto trabalhista chinês)
+    - 集体谈判               # negociação coletiva
+    - 集体协商               # consulta coletiva
+
+  hi:
+    - हड़ताल                  # greve
+    - आम हड़ताल               # greve geral
+    - कामबंदी                 # paralisação
+    - काम बंद                 # paralisação (grafia separada)
+    - धरना                    # dharna, protesto sentado
+    - घेराव                   # gherao, cerco à gerência — repertório central na Índia
+    - बंद                     # bandh, paralisação geral — repertório central na Índia
+    - पिकेटिंग                # piquete
+    - प्रदर्शन                 # manifestação
+    - विरोध                   # protesto
+    - जुलूस                   # passeata
+    - बहिष्कार                # boicote
+    - आंदोलन                  # movimento / agitação
+    - सामूहिक शिकायत          # queixa coletiva
+    - सामूहिक सौदेबाजी        # negociação coletiva
+    - सामूहिक सौदेबाज़ी       # idem, com nuqta
+
+  bn:
+    - ধর্মঘট                  # greve
+    - হরতাল                   # hartal, paralisação geral — repertório central em Bangladesh
+    - কর্মবিরতি               # paralisação
+    - অবরোধ                   # bloqueio
+    - পিকেটিং                 # piquete
+    - বিক্ষোভ                 # protesto
+    - প্রতিবাদ                # protesto
+    - মিছিল                   # passeata
+    - সমাবেশ                  # comício
+    - আন্দোলন                 # movimento
+    - বর্জন                   # boicote
+    - যৌথ অভিযোগ              # queixa conjunta
+
+  id:
+    - mogok                  # greve (raiz — `\b` não casa forma afixada, ver onda 1.5)
+    - mogok kerja            # greve de trabalho
+    - pemogokan              # greve (nominalizado)
+    - demo                   # manifestação
+    - demonstrasi            # manifestação
+    - unjuk rasa             # protesto
+    - protes                 # protesto
+    - aksi                   # ação (uso corrente em "aksi buruh")
+    - boikot                 # boicote
+    - blokade                # bloqueio
+    - pemblokiran            # bloqueio (nominalizado)
+    - piket                  # piquete
+    - menduduki              # ocupar
+    - pendudukan             # ocupação
+    - turun ke jalan         # ir às ruas
+    - walkout                # walkout (empréstimo corrente na imprensa indonésia)
+    - pengaduan bersama      # queixa coletiva
+    - perundingan kolektif   # negociação coletiva

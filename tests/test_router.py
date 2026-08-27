@@ -72,3 +72,31 @@ tiers:
     )
     with pytest.raises(RouterError):
         load_tiers(ruim)
+
+
+def test_todo_tier_real_declara_limites_de_chamada() -> None:
+    """Regressão do bug de 2026-08-25: sem `timeout_s`/`max_tokens` a cadeia da UI
+    travava em "Extraindo eventos" por minutos, sem erro e sem log — o cliente HTTP
+    herdava os defaults da SDK da OpenAI (600 s × 3 tentativas).
+
+    Os dois limites pegam coisas diferentes e ambos precisam existir: `timeout_s` pega
+    a conexão parada, `max_tokens` pega a geração longa. O teto por tentativa é o
+    SEGUNDO — um read timeout não corta uma resposta que está chegando, só uma que
+    parou. Por isso o assert de tempo abaixo é sobre `max_tokens`, não sobre
+    `timeout_s`: medido em 2026-08-25, ~55 tokens/s de saída neste modelo.
+    """
+    config = load_tiers(get_settings().tiers_path)
+    TOKENS_POR_SEGUNDO = 55  # medido em 2026-08-25, deepseek-v4-flash via OpenRouter
+    TETO_POR_DOCUMENTO_S = 300  # acima disso a UI volta a parecer congelada
+
+    for numero, tier in config.tiers.items():
+        assert tier.max_tokens is not None, f"tier {numero} sem max_tokens em tiers.yaml"
+        tentativas = 1 + tier.max_retries
+        por_tentativa_s = tier.max_tokens / TOKENS_POR_SEGUNDO
+        assert tentativas * por_tentativa_s <= TETO_POR_DOCUMENTO_S, (
+            f"tier {numero} pode gerar por {tentativas * por_tentativa_s:.0f}s "
+            f"({tentativas} tentativa(s) × {tier.max_tokens} tokens)"
+        )
+        # O timeout ainda precisa existir para o caso "conexão parada" — é ele que
+        # impede a espera de 600 s do default da SDK.
+        assert tier.timeout_s <= 120, f"tier {numero} com timeout_s alto demais"

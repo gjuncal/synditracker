@@ -24,10 +24,20 @@ from synditracker.coding.codebook import Codebook
 
 
 class SpanEvidenciaPRA(BaseModel):
+    """O LLM devolve SÓ `texto` — a citação literal. `inicio`/`fim` existem para o
+    gold standard (`gold/eventos/*.json`, onde os offsets foram conferidos por humano) e
+    para quem já tem a posição; o pipeline NÃO pede ao modelo que os calcule e os
+    recalcula com `extract/spans.py`. Pedir contagem de caractere ao LLM dava número
+    inventado E custava 7-10× mais tokens de raciocínio — medição no módulo."""
+
     model_config = ConfigDict(extra="forbid")
-    inicio: int = Field(ge=0)
-    fim: int = Field(ge=0)
     texto: str = Field(description="Trecho literal que sustenta o campo.")
+    inicio: int | None = Field(
+        default=None, ge=0, description="NÃO PREENCHER — calculado no código."
+    )
+    fim: int | None = Field(
+        default=None, ge=0, description="NÃO PREENCHER — calculado no código."
+    )
 
 
 def construir_schema_camada_b(codebook: Codebook) -> type[BaseModel]:

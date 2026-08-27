@@ -143,6 +143,118 @@ def ultima_varredura(conn: sqlite3.Connection) -> ResumoVarredura | None:
 
 
 @dataclass(frozen=True)
+class RepertorioContado:
+    """Um tipo de ação da Camada A, com a proveniência já separada.
+
+    `humano` e `maquina` são campos distintos, não um total com nota de rodapé: a
+    diferença entre "13 campanhas de denúncia ratificadas" e "13 propostas por LLM" é a
+    diferença entre um número publicável e uma hipótese, e um gráfico que soma os dois
+    apaga exatamente isso."""
+
+    repertorio: str
+    humano: int
+    maquina: int
+
+    @property
+    def total(self) -> int:
+        return self.humano + self.maquina
+
+
+def repertorio_por_origem(conn: sqlite3.Connection) -> list[RepertorioContado]:
+    """Distribuição da Camada A — o eixo analítico primário do projeto, e o único que o
+    painel não mostrava.
+
+    Lê `repertorio_efetivo` de `v_evento_analitico`, que já resolve a precedência
+    humano-ganha-de-máquina no SQL (005_painel.sql). Reimplementar a precedência aqui
+    era o caminho para a mesma métrica ter dois valores em duas telas.
+
+    `COALESCE(repertorio_efetivo, tipo_repertorio)`: evento anterior à Camada A ter
+    codificação própria ainda carrega o tipo na coluna do evento — sem o COALESCE, o
+    backlog inteiro sumiria do gráfico sem aviso."""
+    rows = conn.execute(
+        """
+        SELECT COALESCE(repertorio_efetivo, tipo_repertorio) AS repertorio,
+               SUM(CASE WHEN repertorio_origem = 'humano' THEN 1 ELSE 0 END) AS humano,
+               SUM(CASE WHEN repertorio_origem IS NULL
+                         OR repertorio_origem <> 'humano' THEN 1 ELSE 0 END) AS maquina
+        FROM v_evento_analitico
+        WHERE COALESCE(repertorio_efetivo, tipo_repertorio) IS NOT NULL
+        GROUP BY 1
+        ORDER BY (humano + maquina) DESC, repertorio
+        """
+    ).fetchall()
+    return [
+        RepertorioContado(
+            repertorio=r["repertorio"], humano=r["humano"] or 0, maquina=r["maquina"] or 0
+        )
+        for r in rows
+    ]
+
+
+@dataclass(frozen=True)
+class SaldoTransnacional:
+    """`transnacional` é ≥2 países, que é a definição do projeto (decisão travada nº 3:
+    atributo DERIVADO por junção, nunca extraído de um documento isolado)."""
+
+    transnacionais: int
+    nacionais: int
+    sem_pais: int
+
+    @property
+    def total(self) -> int:
+        return self.transnacionais + self.nacionais + self.sem_pais
+
+    @property
+    def fracao_transnacional(self) -> float | None:
+        com_pais = self.transnacionais + self.nacionais
+        return (self.transnacionais / com_pais) if com_pais else None
+
+
+def saldo_transnacional(conn: sqlite3.Connection) -> SaldoTransnacional:
+    """`sem_pais` é campo próprio, não somado aos nacionais: evento sem país é falha de
+    extração, e escondê-lo entre os nacionais faria a fração transnacional parecer
+    menor sem que nada explicasse por quê."""
+    row = conn.execute(
+        """
+        SELECT SUM(CASE WHEN n_paises >= 2 THEN 1 ELSE 0 END) AS transnacionais,
+               SUM(CASE WHEN n_paises = 1 THEN 1 ELSE 0 END) AS nacionais,
+               SUM(CASE WHEN COALESCE(n_paises, 0) = 0 THEN 1 ELSE 0 END) AS sem_pais
+        FROM v_evento_analitico
+        """
+    ).fetchone()
+    return SaldoTransnacional(
+        transnacionais=row["transnacionais"] or 0,
+        nacionais=row["nacionais"] or 0,
+        sem_pais=row["sem_pais"] or 0,
+    )
+
+
+@dataclass(frozen=True)
+class RotaDeEntrada:
+    """Por qual caminho o documento entrou. `descoberta` a zero com `rotina` alta é o
+    sinal de que a varredura global não está contribuindo — invisível hoje, porque o
+    painel só contava documentos no total."""
+
+    rotina: int
+    descoberta: int
+
+    @property
+    def total(self) -> int:
+        return self.rotina + self.descoberta
+
+
+def rota_de_entrada(conn: sqlite3.Connection) -> RotaDeEntrada:
+    row = conn.execute(
+        """
+        SELECT SUM(CASE WHEN varredura_id IS NULL THEN 1 ELSE 0 END) AS rotina,
+               SUM(CASE WHEN varredura_id IS NOT NULL THEN 1 ELSE 0 END) AS descoberta
+        FROM documento
+        """
+    ).fetchone()
+    return RotaDeEntrada(rotina=row["rotina"] or 0, descoberta=row["descoberta"] or 0)
+
+
+@dataclass(frozen=True)
 class SaldoIdioma:
     idioma: str
     docs: int

@@ -114,6 +114,88 @@ Distribuição de Camada A: `campanha_denuncia` 13, `greve_total` 9, `coalizao_c
   Inditex. Isso é útil de saber antes de escrever few-shots de prompt (M4) — não force
   exemplos sintéticos para essas categorias só para ter cobertura.
 
+## Primeira medição contra este gold (2026-08-27)
+
+`synditracker eval --stage tier2` passou a existir nesta data, e esta foi a primeira vez
+que o Tier 2 rodou contra o gold. Duas execuções, para separar sinal de ruído de LLM:
+
+| campo | execução 1 | execução 2 |
+|---|---|---|
+| **JSON válido (aderência a schema)** | **30/30 — 100%** | **30/30 — 100%** |
+| `tipo_repertorio` | 25/30 — 83,3% | 24/30 — 80,0% |
+| `data_evento` | 25/30 — 83,3% | 27/30 — 90,0% |
+| `paises` | 29/29 — 100% | 29/29 — 100% |
+| `empresas_alvo` | 30/30 — 100% | 30/30 — 100% |
+
+**O risco declarado no CLAUDE.md ("aderência a schema JSON" como risco real do modelo
+barato) não se materializou:** 60 de 60 chamadas devolveram JSON que validou contra
+`ExtracaoEvento`. Isso era para ser medido e não presumido; foi medido.
+
+### As 4 discordâncias sistemáticas são erro DESTE gold, não do modelo
+
+A confusão `coalizao_com_ong → campanha_denuncia` apareceu **nas duas execuções, com os
+mesmos 4 eventos**. Sistemática, não ruído. Os eventos:
+
+- `2022-11-ie-protesto-ambiental-dublin`
+- `2022-11-za-protesto-terra-sagrada`
+- `2024-11-fr-protestos-attac`
+- `2025-11-za-acao-cidade-do-cabo`
+
+O codebook v0.1.0 define `coalizao_com_ong` como *"Ação conjunta formal (declaração
+conjunta, campanha compartilhada, financiamento conjunto) **entre organização sindical e
+uma ou mais ONGs**"*. São dois requisitos, e o segundo é a parte sindical.
+
+**Nenhum dos quatro `documento_texto` nomeia uma organização sindical.** São, na ordem:
+"environmental campaigners", "campaigners" (comunidades Khoi e San), "the tax-justice
+NGO ATTAC", "campaigners". Dois deles admitem isso na própria `notas_verificacao`
+("Organização ambiental específica não nomeada na fonte lida").
+
+Pelo codebook como está escrito, os quatro são `campanha_denuncia` — *"naming-and-shaming:
+divulgação pública e organizada de práticas da empresa-alvo (… meio ambiente, violação de
+direitos), sem chamado explícito de boicote"*. É exatamente o que os textos descrevem.
+
+**O erro tem nome, e é um que a arquitetura do projeto existe para evitar.** Os quatro são
+dias de ação da Make Amazon Pay, que *é* uma coalizão formal de sindicatos com 80+ ONGs.
+A coalizão é real — mas no nível da **campanha**, não do evento. Atribuir ao `Evento` uma
+propriedade da `Campanha` é a decisão travada nº 3 sendo violada dentro do próprio gold
+("`Campanha` é entidade acima de `Evento`… nunca extraída de um documento isolado").
+
+**Isto é revisão do lote por quem o levantou** (o mesmo assistente de IA), não ratificação
+humana — o aviso no topo deste README continua valendo integralmente. Mas é evidência
+concreta e checável de que ele era necessário. Duas saídas possíveis, e a escolha é do
+pesquisador:
+
+1. **corrigir os 4 rótulos** para `campanha_denuncia`, mantendo o codebook como está — o
+   que faria `tipo_repertorio` subir de ~83% para ~96,7%; ou
+2. **alargar a definição** de `coalizao_com_ong` para admitir ação liderada por ONG dentro
+   de campanha coordenada por sindicato — o que exige dizer como o codificador sabe disso
+   a partir de um documento isolado, e a resposta honesta é que não sabe.
+
+A recomendação de quem mediu é (1): a opção (2) reintroduz no nível do evento exatamente
+a inferência que a decisão nº 3 proíbe.
+
+**Não corrigido aqui de propósito.** Mexer nos rótulos do gold é mudar a régua; quem mede
+não mexe na régua sozinho.
+
+### O que esta medição NÃO mede
+
+Os 30 documentos são **todos `documento_idioma: "en"`**. O risco de qualidade multilíngue
+em PT-BR e línguas europeias, listado no CLAUDE.md ao lado do risco de schema, fica **sem
+instrumento nenhum** aqui. O comando imprime esse aviso ao fim de toda execução, para que
+a taxa não seja lida como geral.
+
+### Um defeito de robustez, achado ao rodar
+
+Uma das primeiras execuções morreu no meio com `'NoneType' object is not iterable`, vinda
+de um provedor upstream do OpenRouter (`Relace`) que devolveu resposta sem `tool_calls`.
+Levou junto os 29 eventos já processados.
+
+O pipeline de produção sempre tratou isso — `stages.rodar_tier1` conta o documento como
+falha e segue. **O harness que o mede era menos robusto que o pipeline medido.** Corrigido:
+erro de chamada agora é reportado em campo separado (`erros`) da discordância de
+classificação (`discordancias`), porque "o modelo achou outra coisa" e "a chamada não
+completou" são diagnósticos diferentes e somá-los esconde qual dos dois está acontecendo.
+
 ## Formato
 
 Ver docstring de `src/synditracker/eval/harness.py` (`GoldEvento`) para o schema
@@ -122,4 +204,10 @@ momento:
 
 ```bash
 synditracker eval --gold gold/ --stage tier1
+```
+
+E a avaliação de extração (Camada A, datas, países, empresas):
+
+```bash
+synditracker eval --gold gold/ --stage tier2
 ```

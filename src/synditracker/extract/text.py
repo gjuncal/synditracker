@@ -31,7 +31,18 @@ class ExtracaoResult:
     data_pub: str | None
 
 
-def extrair(html: str, url: str) -> ExtracaoResult:
+def extrair(html: str | bytes, url: str) -> ExtracaoResult:
+    """Aceita `bytes` além de `str`, e PREFERE bytes quando quem chama os tem.
+
+    O trafilatura faz detecção de encoding quando recebe bytes — lê a declaração de
+    charset do próprio documento. Decodificar antes, com um encoding fixo, joga essa
+    informação fora: medido em 2026-08-26 numa página real declarando `windows-1256`,
+    `decode("utf-8", errors="replace")` deixava 81 dos 4.493 caracteres árabes e
+    59,9% do texto virava U+FFFD. Com os bytes, 0%.
+
+    Fragmento de feed (Tier 1) continua entrando como `str` — ali não há documento
+    nem declaração de charset, o feedparser já resolveu isso.
+    """
     texto = trafilatura.extract(html, url=url, favor_recall=True)
     if texto:
         texto = _WORDPRESS_BOILERPLATE.sub("", texto).strip() or None

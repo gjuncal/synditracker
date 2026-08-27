@@ -77,3 +77,62 @@ def test_registrar_resultado_incrementa_observacoes(migrated_conn: sqlite3.Conne
     registrar_resultado(migrated_conn, id_a, sucessos=0, agora_iso=agora)
     alvo = selecionar(migrated_conn, k=10, agora_iso=agora)[0]
     assert alvo.n_observacoes == 2
+
+
+# ═════ Estratificação por modalidade (revisão das ondas 1-2, 2026-08-26) ═════
+#
+# Com `ORDER BY` global, a modalidade com mais alvos consome o `k` inteiro. Medido
+# depois da onda 2.2, que levou os braços de consulta de 33 para 106: com k=50, os 50
+# selecionados eram TODOS `consulta` e os 5 alvos `vertical` — as fontes já conhecidas e
+# boas — não entravam nunca.
+
+
+def _muitos(conn: sqlite3.Connection, modalidade: str, n: int, prefixo: str) -> None:
+    for i in range(n):
+        registrar_alvo(
+            conn, tipo="consulta", chave=f"{prefixo}-{i}", modalidade=modalidade,
+            criado_em=_agora(),
+        )
+
+
+def test_modalidade_grande_nao_mata_a_pequena_de_fome(
+    migrated_conn: sqlite3.Connection,
+) -> None:
+    _muitos(migrated_conn, "consulta", 106, "q")
+    _muitos(migrated_conn, "vertical", 5, "v")
+
+    selecionados = selecionar(migrated_conn, k=50, agora_iso=_agora())
+
+    modalidades = {a.modalidade for a in selecionados}
+    assert modalidades == {"consulta", "vertical"}
+    assert sum(1 for a in selecionados if a.modalidade == "vertical") == 5
+
+
+def test_cota_nao_usada_passa_para_a_proxima_modalidade(
+    migrated_conn: sqlite3.Connection,
+) -> None:
+    """Grupo pequeno não desperdiça vaga: `k` continua sendo preenchido enquanto houver
+    alvo elegível."""
+    _muitos(migrated_conn, "consulta", 106, "q")
+    _muitos(migrated_conn, "vertical", 5, "v")
+    assert len(selecionar(migrated_conn, k=50, agora_iso=_agora())) == 50
+
+
+def test_uma_modalidade_so_se_comporta_como_antes(
+    migrated_conn: sqlite3.Connection,
+) -> None:
+    """Não-regressão: com uma modalidade só, a estratificação é transparente."""
+    _muitos(migrated_conn, "consulta", 10, "q")
+    selecionados = selecionar(migrated_conn, k=4, agora_iso=_agora())
+    assert len(selecionados) == 4
+    assert all(a.modalidade == "consulta" for a in selecionados)
+
+
+def test_k_maior_que_a_fronteira_traz_tudo(migrated_conn: sqlite3.Connection) -> None:
+    _muitos(migrated_conn, "consulta", 3, "q")
+    _muitos(migrated_conn, "vertical", 2, "v")
+    assert len(selecionar(migrated_conn, k=50, agora_iso=_agora())) == 5
+
+
+def test_fronteira_vazia_devolve_lista_vazia(migrated_conn: sqlite3.Connection) -> None:
+    assert selecionar(migrated_conn, k=10, agora_iso=_agora()) == []

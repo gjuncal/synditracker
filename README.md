@@ -3,6 +3,151 @@
 Transnational union action tracker, collected by scraping and coded with the
 **Power Resources Approach** (PRA / FES toolkit).
 
+## In plain terms
+
+*This section is for readers who want to understand what the system does and why,
+without reading code. The technical detail starts at "How it works".*
+
+### The problem
+
+Union action is reported constantly and catalogued almost nowhere. A strike in a
+warehouse in Germany, a protest in South Africa and a complaint filed in France may all
+be part of **one coordinated campaign against the same company** — but they are published
+by different outlets, in different languages, weeks apart, and nothing connects them.
+
+Finding those connections by hand does not scale. Finding them badly is worse than not
+finding them: a tracker that counts the same strike ten times because ten newspapers
+covered it produces numbers that look impressive and mean nothing.
+
+### The funnel: reading a lot, keeping a little
+
+The system reads broadly and discards aggressively. Each step costs more than the one
+before it, so cheap steps run first and only survivors reach the expensive ones.
+
+```mermaid
+flowchart TD
+    A["<b>~2,000 news items a day</b><br/>collected from union sites,<br/>news feeds and web searches"]
+    B["<b>~300 survive the word filter</b><br/>no article mentioning workers,<br/>a union and an action? discarded"]
+    C["<b>~20 are real union action</b><br/>a reader-machine checks each one:<br/>is this an actual collective action?"]
+    D["<b>~2 cross borders</b><br/>same company, different countries,<br/>same few weeks"]
+    E["<b>a person decides</b><br/>confirms, corrects or rejects"]
+    A -->|"free · costs nothing"| B
+    B -->|"~US$ 0.00006 each"| C
+    C -->|"grouping · costs nothing"| D
+    D --> E
+
+    style A fill:#e8e8e8,stroke:#666,color:#000
+    style B fill:#d6e4f0,stroke:#4a6b8a,color:#000
+    style C fill:#c5d9ea,stroke:#4a6b8a,color:#000
+    style D fill:#b3cde3,stroke:#4a6b8a,color:#000
+    style E fill:#f0d6d6,stroke:#8a4a4a,color:#000
+```
+
+The order is the whole trick. Reading all 2,000 items with an AI model would cost real
+money and take hours; reading 300 costs a few cents. **Running the entire chain costs
+roughly US$ 2 to 3 a month.** Money was never the constraint — *human review time* is,
+and that is why the funnel narrows so sharply before a person is involved.
+
+### One strike is not ten strikes
+
+This is the distinction that separates a usable dataset from an inflated one.
+
+```mermaid
+flowchart LR
+    subgraph DOCS["What gets collected"]
+        D1["Reuters article"]
+        D2["Union press release"]
+        D3["Local paper"]
+    end
+    subgraph EV["What actually happened"]
+        E1["<b>One event</b><br/>strike at the Leipzig<br/>warehouse, 14 May"]
+    end
+    D1 & D2 & D3 --> E1
+
+    subgraph CAMP["The bigger picture"]
+        C1["<b>One campaign</b><br/>same company, several<br/>countries, same period"]
+    end
+    E1 --> C1
+    E2["Event: protest in<br/>South Africa"] --> C1
+    E3["Event: complaint<br/>filed in France"] --> C1
+
+    style E1 fill:#c5d9ea,stroke:#4a6b8a,color:#000
+    style C1 fill:#b3cde3,stroke:#4a6b8a,color:#000
+```
+
+Three articles about the same strike are **one event, with three sources** — not three
+events. And "this campaign is transnational" is never read off a single article: it is
+*derived* by comparing events with each other. No single news story can tell you that a
+protest in Cape Town and a strike in Leipzig belong together.
+
+### Two ways news arrives
+
+```mermaid
+flowchart TD
+    subgraph K["Sources we already know"]
+        K1["Union websites and news feeds<br/>registered in advance —<br/>checked on a regular schedule"]
+    end
+    subgraph U["Sources we don't know yet"]
+        U1["Web searches in several languages"]
+        U2["Following links from pages<br/>that already proved useful"]
+        U3["Digging deeper into sites<br/>that keep paying off"]
+    end
+    K1 --> P["Same collection rules for both:<br/>respect robots.txt, wait when asked,<br/>never hammer a server"]
+    U1 & U2 & U3 --> P
+    P --> Q[("everything collected")]
+
+    style K1 fill:#d6e4f0,stroke:#4a6b8a,color:#000
+    style U1 fill:#e4e0d6,stroke:#8a7a4a,color:#000
+    style U2 fill:#e4e0d6,stroke:#8a7a4a,color:#000
+    style U3 fill:#e4e0d6,stroke:#8a7a4a,color:#000
+```
+
+The second path matters because the most under-reported union action is precisely the
+kind nobody has registered a source for. The system keeps a list of places worth
+revisiting and grows it as it learns which ones actually yield.
+
+### The machine proposes, a person decides
+
+The project codes union action using the **Power Resources Approach**, a framework from
+labour studies that asks not only *what happened* but *what kind of power workers drew
+on*. It is applied in three layers, and they are not equally automatable.
+
+```mermaid
+flowchart LR
+    A["<b>Layer A — what happened</b><br/>strike, protest, boycott,<br/>formal complaint…"]
+    B["<b>Layer B — what power</b><br/>the ability to halt production?<br/>membership? law? public opinion?"]
+    C["<b>Layer C — coordination</b><br/>did organisations across borders<br/>actually work together?"]
+    A -->|"machine proposes,<br/>person spot-checks"| R
+    B -->|"machine proposes,<br/><b>person always confirms</b>"| R
+    C -->|"machine proposes,<br/><b>person always confirms</b>"| R
+    R["<b>Reviewed record</b><br/>every figure shows how much was<br/>human-confirmed and how much<br/>is still a machine's guess"]
+
+    style A fill:#d6e4f0,stroke:#4a6b8a,color:#000
+    style B fill:#e4d6e0,stroke:#7a4a8a,color:#000
+    style C fill:#e4d6e0,stroke:#7a4a8a,color:#000
+    style R fill:#f0d6d6,stroke:#8a4a4a,color:#000
+```
+
+Layer A is descriptive and a machine does it well. Layers B and C are interpretive —
+deciding that a strike demonstrates *structural* rather than *associational* power is an
+analytical judgement, and the system never makes it alone. Every number on the dashboard
+carries its own provenance: how many records a person confirmed, how many are still
+proposals, and the measured error rate of the machine's share.
+
+### What the system deliberately does not do
+
+- **It stores no individual people.** Union membership is legally protected sensitive
+  data. The database has no `person` table, and individual workers' profiles are never
+  collected — only organisations.
+- **It does not decide.** No figure is published as fact because a machine produced it.
+  The dashboard always shows the split.
+- **It does not hide its blind spots.** Which languages are covered, which regions have
+  no sources, which categories have no real examples yet — all of that is reported rather
+  than quietly omitted. A tracker that looks complete because it never counted what it
+  missed is worse than one that admits the gap.
+
+---
+
 ## How it works
 
 ### General pipeline
@@ -59,15 +204,17 @@ but run via `--stage pra_b`/`pra_c`, not `--stage tier3`/`tier5`:
 | 2 | `tier2` | Extraction: structured event + evidence spans + entity resolution | LLM | Layer A |
 | — | `campaign` | Groups events into a campaign (≥2 countries, same target, same window) | free, no LLM — pure Python | — |
 | 3 | `pra_b` | Proposes the power resource mobilized/built/converted, per event | LLM | Layer B |
-| 4 | *(none yet)* | Sorter — classifies discovery documents by the codebook's global taxonomy | LLM | — |
+| 4 | `sort` | Sorter — classifies discovery documents by the codebook's global taxonomy | LLM | Layer A |
 | 5 | `pra_c` | Proposes the campaign's coordination capacities (articulation, brokering...) | LLM | Layer C |
 | 6 | *(not a stage)* | Web assistant's connection test — just confirms the pasted key works | LLM, minimal call | — |
 
 Layers B and C **always keep a human in the loop**: the pipeline only proposes
 (`codificador_id='pipeline:...'`); ratifying, rejecting, or correcting is always a
 human action in the review UI (`/fila`, `/eventos/<id>`, `/campanhas/<id>`) — never
-automatic. Tier 4 (Sorter) is implemented and tested, but doesn't yet have a
-`process --stage` that calls it against real documents — see "Known limitations".
+automatic. Tier 4 (Sorter) got its stage on 2026-08-27 (`process --stage sort`): it is
+the one that handles documents the *discovery sweep* found, using the codebook's global
+taxonomy instead of the Amazon-only Tier 0 filter. Routine documents and discovery
+documents partition cleanly — neither queue can pick up the other's work.
 
 ### Collection and discovery
 
@@ -101,7 +248,9 @@ flowchart TD
     T0D -->|rejects| DROP(("discarded — NOT stored,<br/>zero cost is the point of the filter"))
     T0D -->|passes| DOC2[("document<br/>with varredura_id + virtual source 'descoberta:*'")]
 
-    DOC2 -.-> FUTURO["still no dedicated process --stage —<br/>see 'Known limitations'"]
+    DOC2 --> SORT["process --stage sort<br/>Sorter: global taxonomy, routes to<br/>human / proposed / novelty / uncertain"]
+    SORT -->|"not union action"| DROP
+    SORT -->|"union action"| EVT2[("event, with route and<br/>calibrated confidence recorded")]
 ```
 
 Two defenses measured live, not hypothetical: GDELT rate-limits without documenting it
@@ -109,6 +258,25 @@ Two defenses measured live, not hypothetical: GDELT rate-limits without document
 backoff and never insists; company queries use `repeat2:`/`near20:` with a union term,
 never the bare name (a naive query for "Amazon" once returned coverage of the state of
 Amazonas instead).
+
+The `Fetcher` all three tiers share carries the same posture, and it matters more now
+that collection can run unattended:
+
+- **`Crawl-delay`/`Request-rate` from `robots.txt` override the global rate limit** when
+  they ask for a slower pace (never a faster one — `rate_limit_rps` in `sources.yaml` is
+  the project's floor). Honouring robots.txt for Allow/Disallow while ignoring the pace
+  the same file asks for is half a policy, and it's the half that gets the IP blocked.
+- **429/502/503/504 are retried, honouring `Retry-After`** (capped at 30 s so one item
+  can't hold a whole run). If retries run out, the status is `limite_taxa`, kept
+  distinct from `erro` on purpose: "the server told us to wait" and "the source is
+  broken" call for opposite reactions. 500 is *not* retried — it's a server-side
+  application error, and repeating it just spends the host's patience.
+
+Tier 1 (RSS) goes through the same **extraction ladder** as Tiers 2/3 and the sweep when
+it has to fetch the origin page: JSON-LD → OpenGraph/meta → trafilatura. It used to call
+trafilatura directly, which is why aggregator items whose publisher exposes a clean
+`NewsArticle` in JSON-LD landed in the database with no text at all. It also archives the
+raw HTML now, so `reextract` has something to reprocess for feed-sourced documents.
 
 ## Current status
 
@@ -118,14 +286,14 @@ clustering, campaign linkage with a polymorphic target (company/sector/state), g
 discovery sweep, review UI + reliability, analytics dashboard). On top of that, a
 terminal-free UI layer: launcher (`SyndiTracker.bat`/`.command`), first-run assistant,
 job engine with live progress and cancellation, Home dashboard, monthly budget, and
-advanced mode — see "Installation" and "How to use" above. **377 tests, `ruff`/`mypy
---strict` clean.** Deliberately still out of scope: M2.8 (recurrence memory — bandit,
-source reputation — gated until ~4 real `sweep` runs exist), M8 (export/packaging),
-M9.2/M9.3 (PRA screens and dashboard sector coverage), a web editor for the gazetteer
-vocabulary (risk of corrupting hand-commented YAML — sources added via the web stay in
-the database only, never in `sources.yaml`), and automatic search scheduling (the
-budget cap and upfront cost estimate are implemented; scheduling via cron/Task
-Scheduler is not).
+advanced mode — see "Installation" and "How to use" above. **Automatic collection** (the
+"Coleta automática" switch in Settings and `synditracker auto`) runs the routine chain
+unattended, gated by each source's `cadencia_h` and by the monthly cap. **693 tests,
+`ruff`/`mypy --strict` clean.** Deliberately still out of scope: M2.8 (recurrence memory
+— bandit, source reputation — gated until ~4 real `sweep` runs exist), M8
+(export/packaging), M9.2/M9.3 (PRA screens and dashboard sector coverage), and a web
+editor for the gazetteer vocabulary (risk of corrupting hand-commented YAML — sources
+added via the web stay in the database only, never in `sources.yaml`).
 
 Validated live in this session, not just in mocked tests: the IndustriALL adapter
 against the real JSON endpoint (`/wp-json/wp/v2/article`, found by route enumeration —
@@ -135,16 +303,21 @@ Quality screen reproducing the exact same Krippendorff's α that `/concordancia`
 showed.
 
 **Known limitations (not bugs — this is the project's actual state):**
-- The **Sorter** (`sort/`) — classifying sweep-discovered documents by the codebook's
-  global taxonomy — is implemented and tested (dynamic schema, calibration, novelty
-  detection), but **no `process --stage` calls it yet** against real documents.
-  `sweep` populates `documento` already filtered by Tier 0-D; wiring that up to real
-  classification is the next step, not a bug in what exists today.
-- `process --stage tier0` (the long-standing Amazon-only filter) doesn't distinguish a
-  document's origin — it would in theory also reprocess documents coming from `sweep`,
-  since `documentos_pendentes_tier0()` doesn't filter by `varredura_id`. Not a problem
-  until the Sorter exists as a stage, but it's an undesigned interaction, recorded here
-  so it isn't discovered by accident later.
+- ~~The **Sorter** has no `process --stage` calling it.~~ **Wired up 2026-08-27**:
+  `process --stage sort` classifies sweep documents by the codebook's global taxonomy.
+  The gate that held this back ("the Sorter labelled 65% as `outro`, and `outro` routes
+  straight to the human queue") fell to measurement: against the 30 gold documents —
+  unambiguous union action — `outro` came out at **0 of 26**, with category accuracy of
+  88.5%, *above* Tier 2's on the same corpus. The real defect was in the router, which
+  ignored `e_acao_sindical` and so treated noise and genuine novelty as the same thing.
+  A canary now reports the `outro` rate on every run (locked decision #9).
+- ~~`process --stage tier0` doesn't distinguish a document's origin.~~ **Fixed
+  2026-08-26**: it stopped being theoretical once automatic collection shipped — the
+  cycle ran Tier 0 unprompted and silently rejected sweep documents with the Amazon-only
+  filter. `documentos_pendentes_tier0()` now filters `varredura_id IS NULL`. The
+  intended consequence is that those documents sit with `tier0_passou IS NULL` until
+  `process --stage sort` exists: **stalled and visible beats processed by the wrong
+  filter**.
 - Missing a **global gold standard** (beyond the Amazon scope) to recalibrate
   `resolve/entities.py`'s threshold and truly validate the Sorter — top priority before
   running `sweep` extensively in production.
@@ -238,6 +411,18 @@ in the right order, automatically. The CLI and the web call exactly the same cod
 The discovery sweep (`sweep`) is deliberately kept **outside** the single button — see
 "Known limitations" above.
 
+**Automatic collection.** Settings has a "Coleta automática" switch: with it on, the app
+runs that same chain on its own every N hours for as long as the program is open. It
+never queues — if something is already running (you clicked the button, or the previous
+cycle hasn't finished), the cycle is skipped rather than stacked — and it stops firing
+once the monthly spending cap is reached, resuming when the month turns. Off by default:
+opening the program must never start spending network and LLM budget on its own.
+
+The scheduler itself is deliberately dumb — it only asks "has it been N hours?". The
+politeness lives one level down, in each source's `cadencia_h`: an automatic cycle every
+hour does **not** mean 24 hits a day on a feed declared as daily, because a source that
+isn't due yet is simply skipped. That's what makes a short interval safe.
+
 ### Via command (terminal)
 
 ```bash
@@ -247,7 +432,12 @@ synditracker start        # equivalent to init (if needed) + review, with a brow
 synditracker ingest --tier 1        # RSS
 synditracker ingest --tier 2        # HTML sitemap/listing
 synditracker ingest --tier 3        # site-specific adapter (e.g. --fonte industriall)
+synditracker ingest --tier 1 --respeitar-cadencia   # skips sources whose cadencia_h hasn't elapsed
 synditracker reextract              # reprocesses archived raw HTML, no network
+
+# automatic collection (the whole chain, unattended)
+synditracker auto --once            # one cycle and exit — the form for Task Scheduler/cron
+synditracker auto --intervalo-h 6   # continuous: one cycle every 6 h until Ctrl+C
 
 # global discovery sweep
 synditracker sweep --dry-run        # just shows what would be searched

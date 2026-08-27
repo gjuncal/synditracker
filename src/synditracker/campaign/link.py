@@ -128,16 +128,31 @@ def propor_campanhas(
     return propostas
 
 
+def _data_valida(valor: str | None) -> date | None:
+    if not valor:
+        return None
+    try:
+        return date.fromisoformat(valor[:10])
+    except ValueError:
+        return None
+
+
 def _agrupar_por_janela(
     eventos: list[EventoParaCampanha], janela_dias: int
 ) -> list[list[EventoParaCampanha]]:
-    ordenados = sorted(eventos, key=lambda e: e.data_inicio)
+    # Evento com data ilegível fica FORA do agrupamento em vez de derrubar o estágio.
+    # Campanha é definida por janela temporal (CLAUDE.md, decisão travada nº 3) — sem
+    # data válida não há como situar o evento numa janela, então agrupá-lo seria pior
+    # que deixá-lo de fora. Ver extract/datas.py para de onde vinham essas datas.
+    datados = [e for e in eventos if _data_valida(e.data_inicio) is not None]
+    ordenados = sorted(datados, key=lambda e: e.data_inicio)
     grupos: list[list[EventoParaCampanha]] = []
     grupo_atual: list[EventoParaCampanha] = []
     ancora: date | None = None
 
     for evento in ordenados:
-        data_evento = date.fromisoformat(evento.data_inicio[:10])
+        data_evento = _data_valida(evento.data_inicio)
+        assert data_evento is not None  # filtrado acima
         if grupo_atual and ancora is not None and (data_evento - ancora).days <= janela_dias:
             grupo_atual.append(evento)
         else:

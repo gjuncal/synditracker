@@ -3,15 +3,24 @@
 `extract()` não toca o banco — grava a auditoria (`llm/audit.py`) é responsabilidade de
 quem chama, que é quem sabe o `run_id`/`documento_id`. Mesma separação usada em
 `ingest/fetch.py` (rede) vs. `ingest/tier1_rss.py` (orquestração + banco).
+
+TODA chamada é limitada em tempo de conexão parada (`timeout_s`) e em tamanho de
+geração (`max_tokens`) — ver `_construir_cliente` e a nota em `config/sindical/tiers.yaml`,
+que explica por que os dois são necessários e o que cada um pega. Sem esses limites o
+pipeline inteiro travava sem erro e sem log (bug de 2026-08-25: um documento sozinho
+segurava a UI por até 30 min).
 """
 
 from __future__ import annotations
 
 import time
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 import instructor
+import openai
+from instructor.core import IncompleteOutputException
 from pydantic import BaseModel
 
 from synditracker.llm.prompts import renderizar
@@ -20,6 +29,17 @@ from synditracker.llm.router import TierAlvo
 
 class LLMError(Exception):
     pass
+
+
+class LLMTimeout(LLMError):
+    """Estourou `timeout_s` do tier. Subclasse de LLMError de propósito: quem já
+    tratava LLMError (todos os estágios em jobs/stages.py) continua tratando esta sem
+    mudança, e quem quiser distinguir "demorou" de "quebrou" agora consegue."""
+
+
+class LLMSaidaIncompleta(LLMError):
+    """O modelo bateu em `max_tokens` antes de fechar a resposta, em TODAS as
+    tentativas. Também subclasse de LLMError, pela mesma razão."""
 
 
 @dataclass(frozen=True)
@@ -33,12 +53,52 @@ class LLMResult[T: BaseModel]:
     latencia_ms: int
 
 
+# Providers com API compatível com a da OpenAI: para estes o cliente HTTP é construído
+# aqui, e não por `instructor.from_provider`, porque `from_provider` instancia o
+# `openai.OpenAI` internamente com os defaults da SDK — `timeout=600s` e `max_retries=2`,
+# ou seja, 30 MINUTOS de espera por documento antes de levantar qualquer erro. Como
+# `instructor` captura `client.chat.completions.create` no construtor
+# (`Instructor.create_fn`), trocar o cliente depois não adianta: tem que ser na criação.
+_BASE_URL_OPENAI_COMPAT: dict[str, str | None] = {
+    "openrouter": "https://openrouter.ai/api/v1",
+    "deepseek": "https://api.deepseek.com",
+    "openai": None,  # default da própria SDK
+}
+
+
 def _resolver_mode(nome: str) -> instructor.Mode:
     try:
         return instructor.Mode[nome]
     except KeyError as exc:
         validos = ", ".join(m.name for m in instructor.Mode)
         raise LLMError(f"mode '{nome}' não existe em instructor.Mode. Válidos: {validos}") from exc
+
+
+@lru_cache(maxsize=8)
+def _cliente_cacheado(
+    provider: str, model: str, mode_nome: str, timeout_s: float, api_key: str
+) -> instructor.Instructor:
+    """Um cliente por (provider, model, mode, timeout) — antes era um `openai.OpenAI`
+    novo POR DOCUMENTO, o que jogava fora o pool de conexões e pagava handshake
+    TCP+TLS a cada chamada da cascata."""
+    mode = _resolver_mode(mode_nome)
+
+    if provider in _BASE_URL_OPENAI_COMPAT:
+        # `max_retries=0`: quem faz retry é o `instructor` (`max_retries` do tier, para
+        # falha de aderência ao schema). Deixar os dois camadas de retry ligadas
+        # multiplica o pior caso — 3 tentativas da SDK × 3 do instructor × timeout.
+        bruto = openai.OpenAI(
+            api_key=api_key,
+            base_url=_BASE_URL_OPENAI_COMPAT[provider],
+            timeout=timeout_s,
+            max_retries=0,
+        )
+        fabrica = instructor.from_openrouter if provider == "openrouter" else instructor.from_openai
+        return fabrica(bruto, mode=mode)
+
+    # Provider sem caminho compatível conhecido: cai no genérico. O `timeout` ainda é
+    # aplicado por requisição em `extract()`, só não dá para desligar o retry da SDK.
+    return instructor.from_provider(f"{provider}/{model}", api_key=api_key, mode=mode)
 
 
 def _construir_cliente(alvo: TierAlvo, api_key: str | None) -> instructor.Instructor:
@@ -48,13 +108,37 @@ def _construir_cliente(alvo: TierAlvo, api_key: str | None) -> instructor.Instru
             f"SYNDITRACKER_{alvo.provider.upper()}_API_KEY (ver .env.example) antes de "
             "rodar este estágio."
         )
-    mode = _resolver_mode(alvo.mode)
     try:
-        return instructor.from_provider(
-            f"{alvo.provider}/{alvo.model}", api_key=api_key, mode=mode
-        )
+        return _cliente_cacheado(alvo.provider, alvo.model, alvo.mode, alvo.timeout_s, api_key)
+    except LLMError:
+        raise
     except Exception as exc:  # noqa: BLE001 — qualquer erro de config vira LLMError legível
         raise LLMError(f"falha ao inicializar cliente {alvo.provider}/{alvo.model}: {exc}") from exc
+
+
+def _e_timeout(exc: BaseException) -> bool:
+    """`instructor` embrulha a exceção da SDK numa `InstructorRetryException`, então
+    olhar só o tipo do topo não basta — percorre a cadeia de `__cause__`."""
+    vista: set[int] = set()
+    atual: BaseException | None = exc
+    while atual is not None and id(atual) not in vista:
+        vista.add(id(atual))
+        if isinstance(atual, openai.APITimeoutError):
+            return True
+        atual = atual.__cause__ or atual.__context__
+    return "timed out" in str(exc).lower()
+
+
+def _e_saida_incompleta(exc: BaseException) -> bool:
+    """Mesma travessia de `__cause__` de `_e_timeout` — `instructor` pode embrulhar."""
+    vista: set[int] = set()
+    atual: BaseException | None = exc
+    while atual is not None and id(atual) not in vista:
+        vista.add(id(atual))
+        if isinstance(atual, IncompleteOutputException):
+            return True
+        atual = atual.__cause__ or atual.__context__
+    return "max_tokens" in str(exc).lower()
 
 
 def extract[T: BaseModel](
@@ -72,20 +156,61 @@ def extract[T: BaseModel](
     Levanta `LLMError`/`PromptError` em qualquer falha — nunca retorna um resultado
     parcial ou silenciosamente inválido. Quem chama decide se registra a falha em
     `llm_call` (json_valido=False) e segue, ou propaga.
+
+    Sobre o tempo: `alvo.timeout_s` é read timeout — pega a conexão PARADA, não a
+    resposta longa (ele reinicia a cada pedaço recebido). Quem limita o tempo de uma
+    resposta que flui é `alvo.max_tokens`, via o tamanho da geração. O número de
+    tentativas é o do laço abaixo, uma por vez: a SDK não retenta (`max_retries=0` no
+    cliente HTTP) e o `instructor` também não (`max_retries=0` na chamada), então o
+    total é a SOMA das tentativas, nunca o produto.
     """
     prompt = renderizar(prompts_dir, prompt_nome, contexto)  # pode levantar PromptError
     cliente = _construir_cliente(alvo, api_key)
 
+    # O retry é NOSSO, não do `instructor` (por isso `max_retries=0` na chamada abaixo).
+    # Dois motivos. (1) `instructor` re-levanta `IncompleteOutputException` sem retentar
+    # — decisão correta para modelo determinístico, errada para um modelo de raciocínio:
+    # o V4 Flash às vezes entra num raciocínio longo e estoura `max_tokens`, e às vezes
+    # resolve o MESMO documento em ~2.400 tokens. Medido em 2026-08-25: a mesma chamada
+    # falhou e passou com parâmetros idênticos. Reamostrar resolve; desistir joga o
+    # documento fora à toa. (2) Com o retry dos dois lados ligado, o pior caso vira o
+    # PRODUTO das tentativas (nosso × instructor × timeout) — impossível de prometer à
+    # UI. Aqui o pior caso é exatamente `(1 + max_retries) × timeout_s`.
+    tentativas = 1 + max(max_retries, 0)
     inicio = time.monotonic()
-    try:
-        dado, resposta = cliente.create_with_completion(
-            model=alvo.model,
-            messages=[{"role": "user", "content": prompt}],
-            response_model=schema,
-            max_retries=max_retries,
-        )
-    except Exception as exc:
-        raise LLMError(f"falha na chamada a {alvo.provider}/{alvo.model}: {exc}") from exc
+    orcamento_s = tentativas * alvo.timeout_s
+    dado = resposta = None
+
+    for tentativa in range(1, tentativas + 1):
+        try:
+            dado, resposta = cliente.create_with_completion(
+                model=alvo.model,
+                messages=[{"role": "user", "content": prompt}],
+                response_model=schema,
+                max_retries=0,
+                timeout=alvo.timeout_s,
+                max_tokens=alvo.max_tokens,
+            )
+            break
+        except Exception as exc:
+            if _e_timeout(exc):
+                raise LLMTimeout(
+                    f"{alvo.provider}/{alvo.model} não respondeu em {alvo.timeout_s:.0f}s "
+                    f"(após {tentativa} tentativa(s))."
+                ) from exc
+
+            esgotou = tentativa >= tentativas or (time.monotonic() - inicio) >= orcamento_s
+            if _e_saida_incompleta(exc):
+                if esgotou:
+                    raise LLMSaidaIncompleta(
+                        f"{alvo.provider}/{alvo.model} estourou max_tokens="
+                        f"{alvo.max_tokens} em {tentativa} tentativa(s)."
+                    ) from exc
+                continue
+
+            raise LLMError(f"falha na chamada a {alvo.provider}/{alvo.model}: {exc}") from exc
+
+    assert dado is not None and resposta is not None  # o `for` só sai por `break` ou raise
     latencia_ms = int((time.monotonic() - inicio) * 1000)
 
     uso = getattr(resposta, "usage", None)

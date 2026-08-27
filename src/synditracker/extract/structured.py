@@ -102,11 +102,59 @@ def de_meta(doc: HtmlElement, *, e_listagem: bool) -> ExtracaoEstruturada | None
     return ExtracaoEstruturada(titulo=titulo, data_pub=data_pub, texto=None, autor=None, via="meta")
 
 
+MIN_ARTIGOS_LISTAGEM = 3
+
+
 def parece_listagem(doc: HtmlElement, *, filtro_url: str | None = None) -> bool:
-    """Detector barato usado tanto pela sondagem de fonte quanto pela escada de
-    extração. Medido nesta sessão: `<article>` + `<time datetime>` em proporção ~1:1
-    (ver.di 10/10, ITF 4/4) é sinal confiável de listagem — bem mais barato que heurística
-    de contagem de link."""
+    """Detector barato usado pela sondagem de fonte, pela escada de extração e pela
+    varredura. `<article>` + sinal de item independente.
+
+    A versão original exigia `<time datetime>` em ~70% dos `<article>` — medido em
+    ver.di (10/10) e ITF (4/4), os dois sites que usam a tag semântica. **A exigência
+    estava errada e a primeira varredura real provou** (2026-08-27): a página de busca do
+    IndustriALL tem **10 `<article>` e ZERO `<time datetime>`** (a data é texto puro,
+    "27 August, 2026"), então o detector disse "não é listagem", a varredura tratou a
+    página inteira como UM artigo, e o trafilatura concatenou 10 notícias diferentes num
+    texto só. O Sorter transformou isso em **um** evento com países `AM,DE,TR` — três
+    ações sindicais sem relação nenhuma fundidas numa. É a decisão travada nº 2
+    (`Evento ≠ Documento`) sendo violada de dentro para fora.
+
+    Os dois erros possíveis não custam a mesma coisa, e é isso que decide o desenho:
+
+    - **falso NEGATIVO** (listagem lida como artigo) → N eventos alheios viram um só.
+      Corrompe o dado e nada no pipeline detecta;
+    - **falso POSITIVO** (artigo lido como listagem) → a varredura segue os links da
+      página em vez de ingeri-la. Perde um documento, ganha os de saída. Barato.
+
+    Por isso o segundo sinal virou disjunção: `<time datetime>` **ou** cada artigo
+    carregando o próprio link para uma URL distinta — que é, afinal, o que uma listagem
+    literalmente é. O caso do ITF (1 artigo principal + 3 relacionados) continua dando
+    True, limitação conhecida e aceita desde a versão anterior.
+    """
     artigos = doc.xpath("//article")
+    if len(artigos) < MIN_ARTIGOS_LISTAGEM:
+        return False
     tempos = doc.xpath("//time[@datetime]")
-    return len(artigos) >= 3 and len(tempos) >= len(artigos) * 0.7
+    if len(tempos) >= len(artigos) * 0.7:
+        return True
+    return sum(1 for artigo in artigos if _e_item_independente(artigo)) >= MIN_ARTIGOS_LISTAGEM
+
+
+def _e_item_independente(artigo: HtmlElement) -> bool:
+    """Um `<article>` que tem título PRÓPRIO ou link PRÓPRIO é um item de uma lista, não
+    uma seção do texto corrente.
+
+    O link pode estar dentro **ou por fora**: o IndustriALL envolve cada `<article>` num
+    `<a>` (`<a href=...><article>…</article></a>`), então procurar só descendente devolve
+    lista vazia — foi o que fez a primeira tentativa de correção continuar dizendo "não é
+    listagem". Só a hierarquia imediata é consultada: um `<a>` a dez níveis acima é o
+    menu do site, não o link do item."""
+    if artigo.xpath(".//h1|.//h2|.//h3"):
+        return True
+    for ancestral in list(artigo.iterancestors())[:2]:
+        if ancestral.tag == "a" and str(ancestral.get("href") or "").strip():
+            return True
+    return any(
+        str(href).strip() and not str(href).strip().startswith(("#", "javascript:", "mailto:"))
+        for href in artigo.xpath(".//a/@href")
+    )

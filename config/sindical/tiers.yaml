@@ -39,12 +39,54 @@
 # `codificacao` de camada B/C na lista de um evento/campanha, com botão de remover —
 # nenhuma rota nova foi necessária para isso.
 
+#
+# LIMITES DE CHAMADA (`timeout_s` / `max_tokens`) — acrescentados em 2026-08-25 depois de
+# a cadeia da UI travar em "Extraindo eventos" por minutos sem erro nem log. Causa: o
+# cliente HTTP era criado com os defaults da SDK da OpenAI (read timeout 600 s,
+# max_retries 2) — até 30 min de espera por documento.
+#
+# OS DOIS LIMITES PEGAM COISAS DIFERENTES, e nenhum sozinho resolve:
+#
+#   `timeout_s`  — pega a conexão PARADA (nenhum byte chegando). NÃO limita o tempo
+#                  total: é read timeout, reiniciado a cada pedaço recebido, então uma
+#                  resposta longa que flui continuamente passa direto por ele.
+#   `max_tokens` — pega a GERAÇÃO LONGA, que é o que realmente custa tempo aqui. É ele,
+#                  não o timeout, que define o teto prático por tentativa (~8.000 tokens
+#                  a ~55 tok/s ≈ 145 s medidos em 2026-08-25).
+#
+# O V4 Flash é modelo de raciocínio: `completion_tokens` conta os tokens de raciocínio,
+# não só a resposta. Medido num artigo de 4.027 caracteres: 2.395 tokens de saída para
+# uma tool call de 374 CARACTERES — ~95% do orçamento é raciocínio. Por isso `max_tokens`
+# tem folga larga: apertá-lo corta o modelo NO MEIO DO RACIOCÍNIO, antes da tool call, e
+# a chamada morre com "output is incomplete due to max_tokens length limit" (aconteceu na
+# primeira tentativa de correção, com max_tokens=2000 — 100% de falha no Tier 2).
+#
+# Documento que desanda de verdade tende a ser documento que NÃO É um evento (o modelo
+# roda em círculo tentando encaixar um não-evento no schema) — ex.: uma página de links
+# de conferência, um comunicado de cessar-fogo. Falhar nele é barato e correto; o que
+# não pode é travar a fila. A falha fica em `llm_call.json_valido=0` e aparece na UI.
+#
+# CALIBRAÇÃO ATUAL (2026-08-25, depois de tirar os offsets de caractere do prompt — ver
+# src/synditracker/extract/spans.py): a saída real do Tier 2 caiu de 6.700-8.000 tokens
+# para 950-2.171, e a latência de 140-370 s para 14-25 s por documento, com 5/5 de
+# sucesso onde antes eram 3/5. Por isso `max_tokens` aqui é ~2x o medido, não 4x: com a
+# geração curta, uma reamostragem custa ~20 s e vale mais que um teto folgado.
+#
+# `max_retries` é o número de REAMOSTRAGENS: quando o raciocínio desanda e estoura
+# `max_tokens`, tentar de novo costuma resolver, porque o modelo não é determinístico
+# (o mesmo documento falhou e passou com parâmetros idênticos no teste de 2026-08-25).
+# Quem retenta é llm/client.py, não o `instructor` — assim o pior caso por documento é
+# `(1 + max_retries) × timeout_s` (soma, não produto). tests/test_router.py prende esse
+# limite em 300 s, que é o teto que a UI aguenta sem parecer travada.
+
 tiers:
   1:
     tarefa: triagem
     provider: openrouter
     model: deepseek/deepseek-v4-flash-0731
     mode: TOOLS
+    timeout_s: 60
+    max_tokens: 2000
     prompt: tier1_triagem.jinja
     max_retries: 2
     preco_usd_por_milhao:
@@ -57,8 +99,10 @@ tiers:
     provider: openrouter
     model: deepseek/deepseek-v4-flash-0731
     mode: TOOLS
+    timeout_s: 60
+    max_tokens: 6000
     prompt: tier2_extracao.jinja
-    max_retries: 2
+    max_retries: 1
     preco_usd_por_milhao:
       input_cache_hit: 0.0028
       input_cache_miss: 0.14
@@ -73,8 +117,10 @@ tiers:
     provider: openrouter
     model: deepseek/deepseek-v4-flash-0731
     mode: TOOLS
+    timeout_s: 60
+    max_tokens: 6000
     prompt: camada_b.jinja
-    max_retries: 2
+    max_retries: 1
     preco_usd_por_milhao:
       input_cache_hit: 0.0028
       input_cache_miss: 0.14
@@ -89,6 +135,8 @@ tiers:
     provider: openrouter
     model: deepseek/deepseek-v4-flash-0731
     mode: TOOLS
+    timeout_s: 60
+    max_tokens: 4000
     prompt: sorter.jinja
     max_retries: 2
     preco_usd_por_milhao:
@@ -106,6 +154,8 @@ tiers:
     provider: openrouter
     model: deepseek/deepseek-v4-flash-0731
     mode: TOOLS
+    timeout_s: 60
+    max_tokens: 4000
     prompt: camada_c.jinja
     max_retries: 2
     preco_usd_por_milhao:
@@ -121,6 +171,8 @@ tiers:
     provider: openrouter
     model: deepseek/deepseek-v4-flash-0731
     mode: TOOLS
+    timeout_s: 30
+    max_tokens: 1000
     prompt: teste_conexao.jinja
     max_retries: 1
     preco_usd_por_milhao:

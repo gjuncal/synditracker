@@ -34,6 +34,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from synditracker.concorrencia import chamar_em_paralelo
 from synditracker.llm.schemas import ExtracaoEvento
 
 
@@ -75,26 +76,185 @@ def carregar_gold(gold_dir: Path) -> list[GoldEvento]:
 class RelatorioTier1:
     total: int
     corretos: int
-    falhas: tuple[str, ...]  # ids dos eventos gold onde o modelo discordou
+    discordancias: tuple[str, ...]  # o modelo classificou diferente do gold
+    erros: tuple[tuple[str, str], ...] = ()  # (id, mensagem) — a chamada nem completou
 
     @property
     def recall(self) -> float | None:
         return (self.corretos / self.total) if self.total else None
 
+    @property
+    def falhas(self) -> tuple[str, ...]:
+        """Compatibilidade: era o nome de `discordancias` antes de erro e discordância
+        virarem coisas distintas."""
+        return self.discordancias
+
 
 def avaliar_tier1(
     gold: list[GoldEvento],
     classificar: Callable[[GoldEvento], bool],
+    *,
+    concorrencia: int = 1,
 ) -> RelatorioTier1:
     """`classificar` isola a chamada de LLM — em teste, injete um fake; em produção,
     injete algo que chama `llm.client.extract` de verdade. Sem essa injeção o harness
-    dependeria de rede/chave para ser sequer importável."""
-    falhas: list[str] = []
+    dependeria de rede/chave para ser sequer importável.
+
+    **Erro de chamada não derruba a avaliação.** Antes derrubava, e isso foi medido em
+    2026-08-27: uma execução de 30 eventos morreu no meio com `'NoneType' object is not
+    iterable`, vinda de um provedor upstream do OpenRouter que devolveu resposta sem
+    `tool_calls`. Perderam-se os 29 anteriores. O pipeline de produção sempre tratou
+    isso (`stages.rodar_tier1` conta o documento como falha e segue); o harness que o
+    mede era menos robusto que ele.
+
+    Erro e discordância ficam em campos SEPARADOS de propósito: "o modelo achou que não
+    era ação sindical" e "a chamada não completou" são diagnósticos diferentes, e
+    somá-los num só número esconde qual dos dois está acontecendo.
+    """
+    respostas = chamar_em_paralelo(gold, classificar, grau=concorrencia)
+    discordancias: list[str] = []
+    erros: list[tuple[str, str]] = []
     corretos = 0
-    for evento in gold:
-        previsto = classificar(evento)
-        if previsto == evento.tier1_esperado:
+    for evento, (previsto, erro) in zip(gold, respostas, strict=True):
+        if erro is not None:
+            erros.append((evento.id, str(erro)[:160]))
+        elif previsto == evento.tier1_esperado:
             corretos += 1
         else:
-            falhas.append(evento.id)
-    return RelatorioTier1(total=len(gold), corretos=corretos, falhas=tuple(falhas))
+            discordancias.append(evento.id)
+    return RelatorioTier1(
+        total=len(gold),
+        corretos=corretos,
+        discordancias=tuple(discordancias),
+        erros=tuple(erros),
+    )
+
+
+@dataclass(frozen=True)
+class AcertoTier2:
+    """Um campo do `ExtracaoEvento`, contado separadamente. Média única sobre todos os
+    campos misturaria coisas de peso muito diferente: `tipo_repertorio` é o eixo
+    analítico do projeto (Camada A), `paises` é metadado."""
+
+    campo: str
+    acertos: int
+    comparaveis: int  # onde o gold tem valor para comparar
+
+    @property
+    def taxa(self) -> float | None:
+        return (self.acertos / self.comparaveis) if self.comparaveis else None
+
+
+@dataclass(frozen=True)
+class RelatorioTier2:
+    total: int
+    extraidos: int  # a chamada completou e o JSON validou contra o schema
+    erros: tuple[tuple[str, str], ...]
+    campos: tuple[AcertoTier2, ...]
+    confusao_repertorio: tuple[tuple[str, str, int], ...]  # (esperado, previsto, n)
+
+    @property
+    def aderencia_schema(self) -> float | None:
+        """A métrica que o CLAUDE.md manda medir e não presumir: com que frequência o
+        modelo barato devolve JSON que valida contra o schema."""
+        return (self.extraidos / self.total) if self.total else None
+
+
+def _mesma_data(esperado: str | None, previsto: str | None) -> bool:
+    """Compara depois de normalizar: o LLM devolve data em texto livre e "2025-07" já
+    chegou como precisão parcial (ver extract/datas.py). Comparar cru marcaria como erro
+    o que o pipeline de produção aceita."""
+    from synditracker.extract.datas import normalizar_data_iso
+
+    return normalizar_data_iso(esperado) == normalizar_data_iso(previsto)
+
+
+def _mesmas_empresas(esperado: list[str], previsto: list[str]) -> bool:
+    """Contenção em vez de igualdade: o gold diz "Amazon" e o modelo pode dizer
+    "Amazon.com" ou "Amazon Germany". Exigir string idêntica mediria formatação, não
+    extração — a resolução de entidade (`resolve/entities.py`) é que existe para isso."""
+    if not esperado:
+        return not previsto
+    alvo = [e.casefold() for e in esperado]
+    achado = [p.casefold() for p in previsto]
+    return all(any(e in p or p in e for p in achado) for e in alvo)
+
+
+def avaliar_tier2(
+    gold: list[GoldEvento],
+    extrair: Callable[[GoldEvento], ExtracaoEvento],
+    *,
+    concorrencia: int = 1,
+) -> RelatorioTier2:
+    """Compara a extração do Tier 2 contra `tier2_esperado`, campo a campo.
+
+    Mede o que o CLAUDE.md lista como "riscos reais do modelo barato" e manda medir
+    contra o gold em vez de presumir: aderência a schema JSON e acerto de categoria.
+
+    **O que este gold NÃO consegue medir:** qualidade multilíngue. Os 30 documentos são
+    todos `documento_idioma='en'` — o risco declarado em PT-BR e línguas europeias fica
+    sem instrumento aqui, e a única resposta honesta é dizer isso em vez de reportar uma
+    taxa que parece geral e não é.
+    """
+    respostas = chamar_em_paralelo(gold, extrair, grau=concorrencia)
+    erros: list[tuple[str, str]] = []
+    acertos: dict[str, int] = {}
+    comparaveis: dict[str, int] = {}
+    confusao: dict[tuple[str, str], int] = {}
+    extraidos = 0
+
+    def _pontuar(campo: str, *, comparavel: bool, acertou: bool) -> None:
+        if not comparavel:
+            return
+        comparaveis[campo] = comparaveis.get(campo, 0) + 1
+        if acertou:
+            acertos[campo] = acertos.get(campo, 0) + 1
+
+    for evento, (previsto, erro) in zip(gold, respostas, strict=True):
+        if erro is not None:
+            erros.append((evento.id, str(erro)[:160]))
+            continue
+        extraidos += 1
+        esperado = evento.tier2_esperado
+        if esperado is None or previsto is None:
+            continue
+
+        _pontuar(
+            "tipo_repertorio",
+            comparavel=True,
+            acertou=esperado.tipo_repertorio == previsto.tipo_repertorio,
+        )
+        if esperado.tipo_repertorio != previsto.tipo_repertorio:
+            chave = (esperado.tipo_repertorio, previsto.tipo_repertorio)
+            confusao[chave] = confusao.get(chave, 0) + 1
+
+        _pontuar(
+            "data_evento",
+            comparavel=esperado.data_evento is not None,
+            acertou=_mesma_data(esperado.data_evento, previsto.data_evento),
+        )
+        _pontuar(
+            "paises",
+            comparavel=bool(esperado.paises),
+            acertou={p.upper() for p in esperado.paises} == {p.upper() for p in previsto.paises},
+        )
+        _pontuar(
+            "empresas_alvo",
+            comparavel=bool(esperado.empresas_alvo),
+            acertou=_mesmas_empresas(esperado.empresas_alvo, previsto.empresas_alvo),
+        )
+
+    campos = tuple(
+        AcertoTier2(campo=c, acertos=acertos.get(c, 0), comparaveis=comparaveis[c])
+        for c in ("tipo_repertorio", "data_evento", "paises", "empresas_alvo")
+        if c in comparaveis
+    )
+    return RelatorioTier2(
+        total=len(gold),
+        extraidos=extraidos,
+        erros=tuple(erros),
+        campos=campos,
+        confusao_repertorio=tuple(
+            sorted(((e, p, n) for (e, p), n in confusao.items()), key=lambda x: -x[2])
+        ),
+    )

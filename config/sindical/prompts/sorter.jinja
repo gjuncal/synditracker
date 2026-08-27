@@ -36,10 +36,10 @@ Regras obrigatórias:
   decisão — a transnacionalidade de verdade só é decidida depois, comparando vários
   eventos entre si por junção (mesma empresa/alvo, países distintos, janela temporal).
   Marque true quando o texto SUGERE coordenação entre países, mesmo sem confirmar.
-- "spans_evidencia": para cada campo relevante preenchido, cite o trecho LITERAL do
-  "Texto:" abaixo que sustenta esse campo, com os offsets de caractere onde o trecho
-  começa e termina — contando a partir de 0 no início do "Texto:" abaixo, não do prompt
-  inteiro. Pelo menos um span é obrigatório mesmo que "e_acao_sindical" seja false.
+- "spans_evidencia": cite de 1 a 4 trechos LITERAIS do "Texto:" abaixo que sustentam a
+  classificação — copiados caractere por caractere, sem reescrever. NÃO calcule posição
+  nem offset: a localização é feita depois, no código. Pelo menos um span é obrigatório
+  mesmo que "e_acao_sindical" seja false.
 - "confianca" (na decisão e_acao_sindical) e "repertorio_confianca" (na categoria
   escolhida) são medidas SEPARADAS, de 0.0 a 1.0 — não a mesma coisa repetida. Isso
   permite calibrar cada uma de forma independente contra o gold standard.

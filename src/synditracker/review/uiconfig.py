@@ -16,6 +16,10 @@ from pathlib import Path
 class UIConfig:
     modo_avancado: bool = False
     orcamento_mensal_usd: float | None = None
+    # Coleta automática (jobs/agendador.py). Desligada por default: subir o app nunca
+    # deve começar a gastar rede e LLM sozinho — quem quer isso liga em Configuração.
+    coleta_automatica: bool = False
+    intervalo_automatico_h: int = 6
 
 
 def carregar(path: Path) -> UIConfig:
@@ -28,6 +32,8 @@ def carregar(path: Path) -> UIConfig:
     return UIConfig(
         modo_avancado=bool(bruto.get("modo_avancado", False)),
         orcamento_mensal_usd=bruto.get("orcamento_mensal_usd"),
+        coleta_automatica=bool(bruto.get("coleta_automatica", False)),
+        intervalo_automatico_h=int(bruto.get("intervalo_automatico_h", 6) or 6),
     )
 
 

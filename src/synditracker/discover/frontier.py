@@ -62,35 +62,68 @@ def registrar_alvo(
     return int(row["id"])
 
 
+_ELEGIVEL = """
+    ativo = 1
+    AND (backoff_ate IS NULL OR backoff_ate <= :agora)
+    AND (proximo_em IS NULL OR proximo_em <= :agora)
+"""
+
+_ORDEM = "ORDER BY n_observacoes ASC, (ultimo_visto IS NOT NULL), ultimo_visto ASC"
+
+
+def _linha_para_alvo(row: sqlite3.Row) -> Alvo:
+    return Alvo(
+        id=row["id"],
+        tipo=row["tipo"],
+        chave=row["chave"],
+        dominio=row["dominio"],
+        idioma=row["idioma"],
+        modalidade=row["modalidade"],
+        etag=row["etag"],
+        last_modified=row["last_modified"],
+        n_observacoes=row["n_observacoes"],
+    )
+
+
 def selecionar(conn: sqlite3.Connection, *, k: int, agora_iso: str) -> list[Alvo]:
-    """Ordem M2.6: menos observado primeiro (`n_observacoes ASC`), depois o que espera
-    há mais tempo (`ultimo_visto ASC`, nulo primeiro). Respeita `backoff_ate` sempre."""
-    rows = conn.execute(
-        """
-        SELECT id, tipo, chave, dominio, idioma, modalidade, etag, last_modified, n_observacoes
-        FROM alvo_fronteira
-        WHERE ativo = 1
-          AND (backoff_ate IS NULL OR backoff_ate <= :agora)
-          AND (proximo_em IS NULL OR proximo_em <= :agora)
-        ORDER BY n_observacoes ASC, (ultimo_visto IS NOT NULL), ultimo_visto ASC
-        LIMIT :k
-        """,
-        {"agora": agora_iso, "k": k},
+    """Menos observado primeiro (`n_observacoes ASC`), depois o que espera há mais tempo
+    (`ultimo_visto ASC`, nulo primeiro). Respeita `backoff_ate` sempre.
+
+    A seleção é ESTRATIFICADA POR MODALIDADE, não um `ORDER BY` global. Com ordenação
+    global, a modalidade que tiver mais alvos consome o `k` inteiro e mata as outras de
+    fome — medido em 2026-08-26, depois que a onda 2.2 (MELHORIAS_DESCOBERTA.md) levou
+    os braços de consulta de 33 para 106: com `k=50`, os 50 selecionados eram TODOS
+    `consulta` e os 5 alvos `vertical` (as fontes já conhecidas e boas) não entravam
+    nunca. As modalidades existem justamente porque exploram de formas diferentes;
+    deixar uma sufocar as outras anula o desenho.
+
+    As modalidades são atendidas da MENOR para a maior, e a cota não usada por uma passa
+    para as seguintes — assim um grupo pequeno nunca desperdiça vaga e o `k` é sempre
+    preenchido enquanto houver alvo elegível.
+    """
+    contagens = conn.execute(
+        f"SELECT modalidade, COUNT(*) AS n FROM alvo_fronteira WHERE {_ELEGIVEL} "  # noqa: S608
+        "GROUP BY modalidade ORDER BY n ASC",
+        {"agora": agora_iso},
     ).fetchall()
-    return [
-        Alvo(
-            id=row["id"],
-            tipo=row["tipo"],
-            chave=row["chave"],
-            dominio=row["dominio"],
-            idioma=row["idioma"],
-            modalidade=row["modalidade"],
-            etag=row["etag"],
-            last_modified=row["last_modified"],
-            n_observacoes=row["n_observacoes"],
-        )
-        for row in rows
-    ]
+    if not contagens:
+        return []
+
+    escolhidos: list[Alvo] = []
+    restante = k
+    for i, linha in enumerate(contagens):
+        if restante <= 0:
+            break
+        cota = max(1, restante // (len(contagens) - i))
+        rows = conn.execute(
+            f"SELECT id, tipo, chave, dominio, idioma, modalidade, etag, last_modified, "  # noqa: S608
+            f"n_observacoes FROM alvo_fronteira WHERE {_ELEGIVEL} AND modalidade = :modalidade "
+            f"{_ORDEM} LIMIT :cota",
+            {"agora": agora_iso, "modalidade": linha["modalidade"], "cota": cota},
+        ).fetchall()
+        escolhidos.extend(_linha_para_alvo(row) for row in rows)
+        restante -= len(rows)
+    return escolhidos[:k]
 
 
 def registrar_resultado(
@@ -124,6 +157,20 @@ def aplicar_backoff(conn: sqlite3.Connection, alvo_id: int, *, ate_iso: str) -> 
 
 def desativar(conn: sqlite3.Connection, alvo_id: int) -> None:
     conn.execute("UPDATE alvo_fronteira SET ativo = 0 WHERE id = ?", (alvo_id,))
+
+
+def dominios_na_fronteira(conn: sqlite3.Connection) -> set[str]:
+    """Domínios que já são alvo, ativos ou não.
+
+    Inclui os inativos de propósito: um domínio desativado foi desativado por algum
+    motivo, e a modalidade lateral reintroduzi-lo a cada varredura desfaria a decisão em
+    silêncio. `registrar_alvo` é idempotente por CHAVE (a URL), não por domínio — sem
+    esta checagem, vinte artigos do mesmo veículo novo virariam vinte alvos.
+    """
+    linhas = conn.execute(
+        "SELECT DISTINCT dominio FROM alvo_fronteira WHERE dominio IS NOT NULL"
+    ).fetchall()
+    return {str(linha["dominio"]) for linha in linhas}
 
 
 def contar_ativos(conn: sqlite3.Connection) -> int:

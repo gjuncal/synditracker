@@ -1,0 +1,17 @@
+{% if ok %}
+<div class="okline" style="display:flex; align-items:center; gap: var(--space-2); color: var(--success); font-size: 0.9rem">
+  <span>✓ Conectado — o Media Cloud devolveu {{ artigos }} notícia(s)</span>
+</div>
+{% if exemplo %}
+<div class="log-linha" style="margin-top: var(--space-2)">Exemplo: {{ exemplo }}</div>
+{% endif %}
+<div class="log-linha" style="margin-top: var(--space-2)">
+  Uma consulta real foi feita agora. O Media Cloud é gratuito e não cobra por consulta.
+</div>
+{% else %}
+<div class="erro-card">
+  <b>Não conectou</b>
+  <span>{{ mensagem }}</span>
+  {% if detalhe %}<span class="mono" style="font-size: 0.75rem; color: var(--text-faint)">{{ detalhe }}</span>{% endif %}
+</div>
+{% endif %}

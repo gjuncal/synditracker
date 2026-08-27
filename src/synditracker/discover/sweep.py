@@ -14,7 +14,7 @@ persistidos** — custo zero é o ponto do Tier 0-D, guardar o que ele reprova a
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urljoin
@@ -22,8 +22,18 @@ from urllib.parse import urljoin
 from lxml import html as lxml_html
 
 from synditracker.db import repo
+from synditracker.discover import frontier
+from synditracker.discover.bing import BingNews
+from synditracker.discover.cascata import ProvedorEmCascata
 from synditracker.discover.frontier import Alvo, aplicar_backoff, registrar_resultado, selecionar
 from synditracker.discover.gdelt import GdeltDoc, ProvedorBusca
+from synditracker.discover.lateral import (
+    extrair_links_saida,
+    vale_como_alvo,
+    vale_como_link,
+)
+from synditracker.discover.mediacloud import MediaCloud
+from synditracker.discover.vertical import inferir_padrao_caminho, montar_url_arquivo
 from synditracker.extract.hashing import content_hash
 from synditracker.extract.ladder import extrair
 from synditracker.extract.lang import detectar
@@ -36,6 +46,38 @@ from synditracker.ingest.urlnorm import canonicalizar, dominio_de
 
 _BACKOFF_429_MINUTOS = 15
 
+# Tetos de crescimento da fronteira por varredura. A modalidade lateral existe para
+# descobrir DOMÍNIO novo, não para copiar o grafo de links da web.
+MAX_LATERAIS_POR_DOCUMENTO = 3
+MAX_LATERAIS_POR_VARREDURA = 100
+
+
+# `varredura_id` de uma execução de ensaio. Nunca corresponde a linha nenhuma no banco —
+# é o que permite `--dry-run` devolver um `ResultadoVarredura` completo sem gravar nada.
+VARREDURA_SIMULADA = 0
+
+
+def provedores_padrao(mediacloud_api_key: str | None = None) -> list[ProvedorBusca]:
+    """Ordem da cascata, e o porquê de cada posição:
+
+    1. **GDELT** — semântica mais rica (`theme:`, `near`, `repeat`, janela temporal) e a
+       cauda longa da imprensa regional. Medido em 2026-08-26: numa consulta idêntica ao
+       Bing, devolveu 40 jornais regionais australianos e ZERO domínios em comum.
+    2. **Media Cloud** — curadoria acadêmica, citável, cota folgada (4.000/semana contra
+       as ~50 de uma varredura). Só entra se houver chave.
+    3. **Bing News** — índice comercial, a cabeça da imprensa nacional. Por último porque
+       é endpoint não documentado de uma empresa que aposentou suas APIs de busca em
+       ago/2025: funciona, mas não é contrato.
+    """
+    provedores: list[ProvedorBusca] = [GdeltDoc()]
+    mc = MediaCloud(mediacloud_api_key)
+    if mc.disponivel():
+        provedores.append(mc)
+    else:
+        mc.close()
+    provedores.append(BingNews())
+    return provedores
+
 
 @dataclass
 class ResultadoVarredura:
@@ -47,6 +89,17 @@ class ResultadoVarredura:
     novos: int = 0
     duplicados: int = 0
     erros: int = 0
+    # Qual provedor de busca de fato respondeu, e quem saiu de cena por 429. Uma
+    # varredura que rodou inteira no provedor de reserva PRECISA dizer isso — senão o
+    # número de documentos parece normal e o fato de a fonte principal estar fora passa
+    # despercebido até alguém investigar por que o recall caiu.
+    sucessos_por_provedor: dict[str, int] = field(default_factory=dict)
+    provedores_suspensos: tuple[str, ...] = ()
+    # Quanto a fronteira CRESCEU nesta execução. É a métrica que distingue "a varredura
+    # rodou" de "a varredura aprendeu alguma coisa" — com a fronteira estática que
+    # existia antes do item 3.1, estes dois seriam sempre zero.
+    alvos_verticais_novos: int = 0
+    alvos_laterais_novos: int = 0
 
 
 def executar(
@@ -60,20 +113,35 @@ def executar(
     orcamento_llm: int,
     orcamento_revisao: int,
     provedor_busca: ProvedorBusca | None = None,
+    mediacloud_api_key: str | None = None,
     k_alvos: int = 50,
     dry_run: bool = False,
 ) -> ResultadoVarredura:
     agora = datetime.now(UTC)
     tier0d = CompiledGazetteer(gazetteer_descoberta, modo="descoberta")
-    provedor: ProvedorBusca = provedor_busca or GdeltDoc()
+    provedor: ProvedorBusca = provedor_busca or ProvedorEmCascata(
+        provedores_padrao(mediacloud_api_key)
+    )
 
-    varredura_id = repo.iniciar_varredura(
-        conn,
-        run_id=run_id,
-        iniciada_em=agora.isoformat(),
-        orcamento_fetches=orcamento_fetches,
-        orcamento_llm=orcamento_llm,
-        orcamento_revisao=orcamento_revisao,
+    # `--dry-run` NÃO grava. Achado em 2026-08-27 olhando o painel: a execução de ensaio
+    # feita mais cedo tinha deixado uma linha em `varredura` com `status='concluida'` e
+    # `fetches=0`, e a tela passou a reportar "Última varredura (concluída)" — ou seja,
+    # um comando que promete "sem rede" fazia o painel afirmar que a descoberta global
+    # já tinha rodado. `varredura=0` é justamente o indicador que distingue "nunca
+    # rodou" de "rodou e não achou nada"; corrompê-lo com um ensaio é pior que não ter
+    # o ensaio. A seleção de alvos (`selecionar`) é só leitura, então o dry-run continua
+    # mostrando exatamente o que mostrava.
+    varredura_id = (
+        VARREDURA_SIMULADA
+        if dry_run
+        else repo.iniciar_varredura(
+            conn,
+            run_id=run_id,
+            iniciada_em=agora.isoformat(),
+            orcamento_fetches=orcamento_fetches,
+            orcamento_llm=orcamento_llm,
+            orcamento_revisao=orcamento_revisao,
+        )
     )
     resultado = ResultadoVarredura(varredura_id=varredura_id)
 
@@ -100,25 +168,34 @@ def executar(
                     conn, alvo.id, sucessos=sucessos, agora_iso=datetime.now(UTC).isoformat()
                 )
 
-        repo.atualizar_metricas_varredura(
-            conn,
-            varredura_id,
-            fetches=resultado.fetches,
-            chamadas_llm=0,
-            tokens_economizados=0,
-            novos_para_revisao=0,
-        )
-        repo.finalizar_varredura(
-            conn, varredura_id, status="concluida", concluida_em=datetime.now(UTC).isoformat()
-        )
+        if isinstance(provedor, ProvedorEmCascata):
+            resultado.sucessos_por_provedor = dict(provedor.sucessos_por_provedor)
+            resultado.provedores_suspensos = tuple(sorted(provedor.suspensos))
+
+        if not dry_run:
+            repo.atualizar_metricas_varredura(
+                conn,
+                varredura_id,
+                fetches=resultado.fetches,
+                chamadas_llm=0,
+                tokens_economizados=0,
+                novos_para_revisao=0,
+            )
+            repo.finalizar_varredura(
+                conn, varredura_id, status="concluida", concluida_em=datetime.now(UTC).isoformat()
+            )
     except Exception:
-        repo.finalizar_varredura(
-            conn, varredura_id, status="erro", concluida_em=datetime.now(UTC).isoformat()
-        )
+        if not dry_run:
+            repo.finalizar_varredura(
+                conn, varredura_id, status="erro", concluida_em=datetime.now(UTC).isoformat()
+            )
         raise
     finally:
-        if provedor_busca is None and isinstance(provedor, GdeltDoc):
-            provedor.close()
+        # Só fecha o que ESTE módulo criou — provedor injetado é de quem injetou.
+        if provedor_busca is None:
+            fechar = getattr(provedor, "close", None)
+            if callable(fechar):
+                fechar()
 
     return resultado
 
@@ -152,7 +229,10 @@ def _processar_alvo(
 def _candidatos_de_consulta(
     conn: sqlite3.Connection, alvo: Alvo, provedor: ProvedorBusca, r: ResultadoVarredura
 ) -> list[str]:
-    busca = provedor.buscar(alvo.chave, idioma=alvo.idioma, maxrecords=75, timespan="7d")
+    # `idioma=None`: para alvo de consulta o `sourcelang:` já vem embutido em
+    # `alvo.chave` (ver cli.py). Passá-lo aqui de novo duplicaria o filtro na query.
+    # `alvo.idioma` continua gravado na fronteira como metadado de relatório.
+    busca = provedor.buscar(alvo.chave, idioma=None, maxrecords=75, timespan="7d")
     r.fetches += 1
     if busca.status == "429":
         # NUNCA retry imediato (PRECOLETA.md §11) — marca backoff e penaliza o braço;
@@ -256,7 +336,93 @@ def _processar_candidato(
         html_bruto_path=str(caminho_bruto),
     )
     r.novos += 1
+
+    # Documento pagou: é aqui, e SÓ aqui, que a fronteira cresce. Rodar isto sobre
+    # candidato reprovado transformaria o Tier 0-D num filtro que não filtra nada.
+    _semear_fronteira(conn, url, dominio, corpo, r)
     return True
+
+
+def _semear_fronteira(
+    conn: sqlite3.Connection,
+    url: str,
+    dominio: str,
+    corpo: bytes,
+    r: ResultadoVarredura,
+) -> None:
+    """Cresce a fronteira a partir de um documento que passou o Tier 0-D.
+
+    Item 3.1 do MELHORIAS_DESCOBERTA.md, e o defeito que ele corrige era grave:
+    `discover/lateral.py` e `discover/vertical.py` existiam, tinham teste, e **nenhum dos
+    dois era chamado em produção**. `registrar_alvo` só era chamado de `cli.py`, com as
+    consultas geradas e as URLs de `sources.yaml` — a fronteira tinha 38 alvos fixos e
+    nunca mudava. "Descoberta global" era, em execução, uma consulta recorrente a uma
+    lista estática.
+
+    Duas modalidades, com disciplinas diferentes:
+
+    - **vertical** — infere o PADRÃO de caminho de arquivo do domínio que rendeu
+      (`/noticias/2026/08/materia` -> `/noticias/{yyyy}/{mm}/`) e registra o arquivo do
+      mês corrente. É fundo no que já funciona.
+    - **lateral** — UM salto para domínio NOVO, nunca dois. Deduplicado por domínio, com
+      teto por documento e por varredura, e sem rede social nem infraestrutura.
+
+    Os tetos não são decoração: sem eles, 2.000 candidatos x 20 links de saída seriam
+    40.000 alvos numa varredura, e a fronteira viraria fila que nunca é consumida.
+    """
+    agora = datetime.now(UTC)
+    _semear_vertical(conn, url, dominio, agora, r)
+    _semear_lateral(conn, url, corpo, agora, r)
+
+
+def _semear_vertical(
+    conn: sqlite3.Connection, url: str, dominio: str, agora: datetime, r: ResultadoVarredura
+) -> None:
+    padrao = inferir_padrao_caminho(url)
+    if not padrao:
+        return
+    alvo = montar_url_arquivo(dominio, padrao, ano=agora.year, mes=agora.month)
+    antes_de_registrar = frontier.contar_ativos(conn)
+    frontier.registrar_alvo(
+        # `tipo` vem do CHECK de `alvo_fronteira` no 003_descoberta.sql — o schema já
+        # previa este vocabulário desde o M2.6, esperando exatamente por isto.
+        conn, tipo="padrao_caminho", chave=alvo, modalidade="vertical",
+        dominio=dominio, criado_em=agora.isoformat(),
+    )
+    # `registrar_alvo` é idempotente por chave: contar antes/depois é o jeito honesto de
+    # saber se algo NOVO entrou, sem o módulo da fronteira ter que devolver isso.
+    if frontier.contar_ativos(conn) > antes_de_registrar:
+        r.alvos_verticais_novos += 1
+
+
+def _semear_lateral(
+    conn: sqlite3.Connection, url: str, corpo: bytes, agora: datetime, r: ResultadoVarredura
+) -> None:
+    if r.alvos_laterais_novos >= MAX_LATERAIS_POR_VARREDURA:
+        return
+    conhecidos = frontier.dominios_na_fronteira(conn)
+    vistos_agora: set[str] = set()
+
+    for link in extrair_links_saida(corpo, url):
+        if len(vistos_agora) >= MAX_LATERAIS_POR_DOCUMENTO:
+            break
+        if r.alvos_laterais_novos >= MAX_LATERAIS_POR_VARREDURA:
+            break
+        novo_dominio = dominio_de(link)
+        if (
+            not novo_dominio
+            or novo_dominio in conhecidos
+            or novo_dominio in vistos_agora
+            or not vale_como_alvo(novo_dominio)
+            or not vale_como_link(link)
+        ):
+            continue
+        vistos_agora.add(novo_dominio)
+        frontier.registrar_alvo(
+            conn, tipo="link_a_explorar", chave=link, modalidade="lateral",
+            dominio=novo_dominio, criado_em=agora.isoformat(),
+        )
+        r.alvos_laterais_novos += 1
 
 
 def aplicar_backoff_em_alvo(conn: sqlite3.Connection, alvo: Alvo) -> None:

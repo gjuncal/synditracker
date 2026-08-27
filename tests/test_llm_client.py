@@ -10,7 +10,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from synditracker.llm.client import LLMError, extract
+from synditracker.llm.client import LLMError, LLMTimeout, _cliente_cacheado, extract
 from synditracker.llm.router import Precificacao, TierAlvo
 from synditracker.llm.schemas import TriagemResultado
 
@@ -159,3 +159,83 @@ def test_extract_erro_http_vira_llmerror(respx_mock: object, tmp_path: Path) -> 
             api_key="chave-invalida",
             max_retries=1,
         )
+
+
+# ───────────────────── Limites de chamada (regressão do bug de 2026-08-25) ─────────────────────
+#
+# Sem `timeout_s`/`max_tokens` o pipeline travava sem erro e sem log: o cliente HTTP
+# herdava os defaults da SDK da OpenAI (read timeout 600 s × max_retries 2 = 30 min por
+# documento) e nada limitava a saída do modelo. Os testes abaixo prendem os dois limites.
+
+
+def test_cliente_usa_timeout_do_tier_e_desliga_retry_da_sdk() -> None:
+    """O retry tem que ficar SÓ no `instructor` (aderência a schema). Com o retry da SDK
+    também ligado, o pior caso vira `sdk × instructor × timeout` em vez de
+    `instructor × timeout` — e é o pior caso que a UI sente."""
+    _cliente_cacheado.cache_clear()
+    cliente = _cliente_cacheado("openrouter", "modelo-x", "TOOLS", 42.0, "chave-de-teste")
+
+    assert cliente.client.timeout == 42.0
+    assert cliente.client.max_retries == 0
+    assert str(cliente.client.base_url).startswith("https://openrouter.ai/api/v1")
+
+
+def test_cliente_e_reaproveitado_entre_chamadas_iguais() -> None:
+    """Antes era um `openai.OpenAI` novo por documento — handshake TCP+TLS a cada item
+    da cascata, jogando fora o pool de conexões."""
+    _cliente_cacheado.cache_clear()
+    a = _cliente_cacheado("openrouter", "modelo-x", "TOOLS", 90.0, "chave-de-teste")
+    b = _cliente_cacheado("openrouter", "modelo-x", "TOOLS", 90.0, "chave-de-teste")
+    c = _cliente_cacheado("openrouter", "modelo-x", "TOOLS", 30.0, "chave-de-teste")
+
+    assert a is b
+    assert a is not c  # timeout diferente = cliente diferente
+
+
+def test_extract_envia_max_tokens_do_tier(respx_mock: object, tmp_path: Path) -> None:
+    template = tmp_path / "triagem.jinja"
+    template.write_text("Texto: {{ texto }}", encoding="utf-8")
+
+    rota = respx_mock.post("https://api.deepseek.com/chat/completions").mock(
+        return_value=_resposta_tool_call(
+            "TriagemResultado",
+            {"e_acao_sindical": True, "confianca": 0.9, "justificativa": "greve"},
+        )
+    )
+
+    extract(
+        TriagemResultado,
+        {"texto": "Trabalhadores entraram em greve."},
+        _tier_alvo(max_tokens=777),
+        prompt_nome="triagem.jinja",
+        prompts_dir=tmp_path,
+        api_key="chave-de-teste",
+        max_retries=1,
+    )
+
+    corpo = json.loads(rota.calls.last.request.content)
+    assert corpo["max_tokens"] == 777
+
+
+def test_extract_timeout_vira_llmtimeout_legivel(respx_mock: object, tmp_path: Path) -> None:
+    template = tmp_path / "triagem.jinja"
+    template.write_text("Texto: {{ texto }}", encoding="utf-8")
+
+    respx_mock.post("https://api.deepseek.com/chat/completions").mock(
+        side_effect=httpx.ReadTimeout("estourou")
+    )
+
+    with pytest.raises(LLMTimeout) as exc_info:
+        extract(
+            TriagemResultado,
+            {"texto": "qualquer coisa"},
+            _tier_alvo(timeout_s=5),
+            prompt_nome="triagem.jinja",
+            prompts_dir=tmp_path,
+            api_key="chave-de-teste",
+            max_retries=0,
+        )
+
+    # Subclasse de LLMError: quem já tratava LLMError (jobs/stages.py) segue tratando.
+    assert isinstance(exc_info.value, LLMError)
+    assert "5s" in str(exc_info.value)

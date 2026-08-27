@@ -16,6 +16,7 @@ from fastapi.templating import Jinja2Templates
 from synditracker.coding.codebook import load_codebook
 from synditracker.db import repo
 from synditracker.db.connection import connect
+from synditracker.jobs.agendador import Agendador
 from synditracker.jobs.runner import JobManager
 from synditracker.review import uiconfig
 from synditracker.settings import Settings
@@ -75,6 +76,15 @@ def create_app(settings: Settings, *, codificador_id: str, codificador_rotulo: s
     app.state.codificador_id = codificador_id
     app.state.templates = templates
     app.state.jobs = JobManager()
+
+    # O agendador é sempre construído (a tela de Configuração precisa perguntar o
+    # estado dele), mas a thread só sobe quando a preferência está ligada. Assim
+    # `create_app` continua sem efeito colateral de rede — o que importa porque a
+    # suíte de testes monta o app dezenas de vezes.
+    app.state.agendador = Agendador(settings, app.state.jobs)
+    if uiconfig.carregar(settings.ui_config_path).coleta_automatica:
+        app.state.agendador.iniciar()
+
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
     from synditracker.review.routes import (

@@ -6,7 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 
 class RouterError(Exception):
@@ -25,11 +25,20 @@ class Precificacao(BaseModel):
 
 
 class TierAlvo(BaseModel):
+    """`timeout_s` e `max_tokens` NÃO são ajuste fino — são o que impede o pipeline de
+    travar. Sem `timeout_s`, o cliente HTTP herda o default da SDK da OpenAI (600 s de
+    leitura × 3 tentativas = 30 min por documento, sem erro e sem log). Sem
+    `max_tokens`, o modelo pode desandar: medido em 2026-08-25, um artigo de 2.139
+    caracteres gerou 8.640 tokens de saída em 170 s. Os dois juntos dão o limite duro
+    que a UI precisa para nunca parecer congelada."""
+
     model_config = ConfigDict(extra="forbid")
 
     provider: str
     model: str
     mode: str
+    timeout_s: float = Field(default=90.0, gt=0)
+    max_tokens: int | None = Field(default=None, gt=0)
     preco_usd_por_milhao: Precificacao | None = None
 
 

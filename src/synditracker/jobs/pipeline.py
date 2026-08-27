@@ -17,6 +17,7 @@ separada e rotulada como experimental (review/routes/inicio.py).
 from __future__ import annotations
 
 import threading
+from datetime import UTC, datetime
 
 from synditracker.db import repo
 from synditracker.db.connection import connect
@@ -33,6 +34,10 @@ _ETAPAS: tuple[tuple[str, str], ...] = (
     ("agrupar", "Agrupando em campanhas"),
     ("codificar", "Classificando recursos de poder"),
 )
+
+
+def _agora() -> str:
+    return datetime.now(UTC).isoformat()
 
 
 def etapas_iniciais() -> list[EtapaState]:
@@ -65,9 +70,20 @@ def _parar(estado: JobState, chave: str, parada: stages.Parada) -> None:
         estado.erro_codigo = "orcamento"
 
 
-def rodar_cadeia_rotina(estado: JobState, cancelar: threading.Event, settings: Settings) -> None:
+def rodar_cadeia_rotina(
+    estado: JobState,
+    cancelar: threading.Event,
+    settings: Settings,
+    *,
+    respeitar_cadencia: bool = False,
+) -> None:
+    """`respeitar_cadencia=True` só coleta de fonte cuja `cadencia_h` já venceu. É o
+    que o agendador (jobs/agendador.py) passa: sem isso, um ciclo automático de hora
+    em hora bateria de hora em hora num feed declarado como diário. O clique humano em
+    "Buscar novidades" continua com False — quem clicou quer agora."""
     config_ui = uiconfig.carregar(settings.ui_config_path)
     teto = config_ui.orcamento_mensal_usd
+    vencidas_em = _agora() if respeitar_cadencia else None
 
     # 1. Coletar — ingest Tier 1/2/3, pulando tiers sem nenhuma fonte ativa.
     etapa = _etapa(estado, "coletar")
@@ -79,11 +95,11 @@ def rodar_cadeia_rotina(estado: JobState, cancelar: threading.Event, settings: S
             return
         conn = connect(settings.resolved_db_path)
         try:
-            if not repo.fontes_ativas_por_tier(conn, tier=tier):
+            if not repo.fontes_ativas_por_tier(conn, tier=tier, vencidas_em=vencidas_em):
                 continue
             r = stages.rodar_ingest(
-                conn, settings, tier=tier, progress=_progress_de(estado, "coletar"),
-                cancel=cancelar,
+                conn, settings, tier=tier, respeitar_cadencia=respeitar_cadencia,
+                progress=_progress_de(estado, "coletar"), cancel=cancelar,
             )
         except stages.EstagioError as exc:
             etapa.status = "erro"
@@ -168,7 +184,9 @@ def rodar_cadeia_rotina(estado: JobState, cancelar: threading.Event, settings: S
     if r_t2.parada:
         _parar(estado, "extrair", r_t2.parada)
         return
-    etapa.detalhe = f"{r_t2.novos} evento(s) novo(s)"
+    etapa.detalhe = f"{r_t2.novos} evento(s) novo(s)" + (
+        f", {r_t2.falha} falharam" if r_t2.falha else ""
+    )
     etapa.status = "concluida"
 
     # 5. Agrupar — vínculo de campanha (rápido, em memória, sem LLM).
@@ -222,8 +240,9 @@ def rodar_cadeia_rotina(estado: JobState, cancelar: threading.Event, settings: S
         _parar(estado, "codificar", r_c.parada)
         return
 
+    falhas_pra = r_b.falha + r_c.falha
     etapa.detalhe = (
         f"{r_b.recursos_propostos} recurso(s) + {r_c.capacidades_presentes} capacidade(s)"
-    )
+    ) + (f", {falhas_pra} falharam" if falhas_pra else "")
     etapa.status = "concluida"
     estado.status = "concluido"

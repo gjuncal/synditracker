@@ -30,8 +30,18 @@ def settings(tmp_path: Path) -> Settings:
     # openrouter_api_key=None explícito — sem isso, uma máquina de dev com
     # OPENROUTER_API_KEY setada globalmente vazaria pro teste "sem chave".
     return Settings(
-        config_dir=base.config_dir, db_path=tmp_path / "test.db", env_path=tmp_path / ".env",
+        # data_dir em tmp_path: `ui_config_path`/`raw_data_dir` derivam dele, e sem
+        # isolar o teste escreve no data/ real do repositório (era o caso — o
+        # ui_config.json de quem roda a suíte era sobrescrito por
+        # test_config_*). Com a coleta automática isso passou a ter dente:
+        # `create_app` lê essa preferência e subiria uma thread de agendador por
+        # app montado se a máquina do dev estivesse com a coleta ligada.
+        config_dir=base.config_dir, data_dir=tmp_path, db_path=tmp_path / "test.db",
+        env_path=tmp_path / ".env",
+        # mediacloud_api_key=None pelo mesmo motivo do openrouter acima: a chave é lida
+        # também de MEDIACLOUD_API_KEY (sem prefixo), e a máquina do usuário tem uma.
         openrouter_api_key=None,
+        mediacloud_api_key=None,
     )
 
 
@@ -190,6 +200,64 @@ def test_config_orcamento_vazio_remove_o_teto(client: TestClient, settings: Sett
 
     from synditracker.review import uiconfig
     assert uiconfig.carregar(settings.ui_config_path).orcamento_mensal_usd is None
+
+
+def test_config_coleta_automatica_liga_e_sobe_o_agendador(
+    client: TestClient, settings: Settings
+) -> None:
+    from synditracker.review import uiconfig
+
+    r = client.post(
+        "/config/coleta-automatica",
+        data={"ligado": "on", "intervalo_h": "4"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+
+    config = uiconfig.carregar(settings.ui_config_path)
+    assert config.coleta_automatica is True
+    assert config.intervalo_automatico_h == 4
+    assert client.app.state.agendador.esta_ativo() is True  # type: ignore[attr-defined]
+
+    # A tela tem que dizer QUANDO — "ligada" sem próxima execução é a UI pedindo fé.
+    pagina = client.get("/config").text
+    assert "Ligada" in pagina
+    assert "próxima verificação" in pagina
+
+    client.post("/config/coleta-automatica", data={"ligado": "", "intervalo_h": "4"})
+    assert uiconfig.carregar(settings.ui_config_path).coleta_automatica is False
+
+
+def test_config_coleta_automatica_comeca_desligada(client: TestClient) -> None:
+    """Subir o app nunca pode começar a gastar rede e LLM sozinho."""
+    assert client.app.state.agendador.esta_ativo() is False  # type: ignore[attr-defined]
+    assert "Coleta automática" in client.get("/config").text
+
+
+def test_config_intervalo_absurdo_e_prendido_nos_limites(
+    client: TestClient, settings: Settings
+) -> None:
+    from synditracker.review import uiconfig
+
+    client.post("/config/coleta-automatica", data={"ligado": "on", "intervalo_h": "0"})
+    assert uiconfig.carregar(settings.ui_config_path).intervalo_automatico_h == 1
+
+
+def test_salvar_orcamento_nao_apaga_a_coleta_automatica(
+    client: TestClient, settings: Settings
+) -> None:
+    """Cada rota de Configuração gravava o `UIConfig` inteiro à mão, listando só os
+    campos que conhecia — então salvar o orçamento zerava a preferência que a outra
+    rota tinha acabado de gravar. Agora tudo passa por `dataclasses.replace`."""
+    from synditracker.review import uiconfig
+
+    client.post("/config/coleta-automatica", data={"ligado": "on", "intervalo_h": "8"})
+    client.post("/config/orcamento", data={"orcamento_mensal_usd": "3.00"})
+
+    config = uiconfig.carregar(settings.ui_config_path)
+    assert config.coleta_automatica is True
+    assert config.intervalo_automatico_h == 8
+    assert config.orcamento_mensal_usd == pytest.approx(3.00)
 
 
 def test_modo_avancado_liga_e_aparece_nas_telas(client: TestClient) -> None:

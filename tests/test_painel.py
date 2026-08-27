@@ -23,7 +23,15 @@ def _agora() -> str:
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
     base = get_settings()
-    return Settings(config_dir=base.config_dir, db_path=tmp_path / "painel.db")
+    return Settings(
+    # data_dir em tmp_path: `ui_config_path`/`raw_data_dir` derivam dele, e sem
+    # isolar o teste escreve no data/ real do repositório (era o caso — o
+    # ui_config.json de quem roda a suíte era sobrescrito por
+    # test_config_*). Com a coleta automática isso passou a ter dente:
+    # `create_app` lê essa preferência e subiria uma thread de agendador por
+    # app montado se a máquina do dev estivesse com a coleta ligada.
+        config_dir=base.config_dir, data_dir=tmp_path, db_path=tmp_path / "painel.db"
+    )
 
 
 @pytest.fixture

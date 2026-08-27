@@ -37,6 +37,56 @@
   {% endif %}
 
   <div class="card chart-card">
+    <h3>Repertório de ação (Camada A)</h3>
+    {% if repertorios %}
+    {{ legenda_repertorio | safe }}
+    {{ grafico_repertorio | safe }}
+    <p class="empty-note" style="margin-top: var(--space-2)">
+      Codificação humana ganha da de máquina quando as duas existem para o mesmo evento.
+      Barra inteira clara = nada foi ratificado ainda nessa categoria.
+    </p>
+    {% else %}
+    <p class="empty-note">Nenhum evento codificado ainda.</p>
+    {% endif %}
+  </div>
+
+  <div class="painel-grid" style="margin-top: var(--space-5)">
+    <div class="card">
+      <h3>Transnacionalidade</h3>
+      <div class="stat-row">
+        <div class="stat">≥2 países: <strong>{{ transnacional.transnacionais }}</strong></div>
+        <div class="stat">1 país: <strong>{{ transnacional.nacionais }}</strong></div>
+        <div class="stat">sem país extraído: <strong>{{ transnacional.sem_pais }}</strong></div>
+      </div>
+      {% if transnacional.fracao_transnacional is not none %}
+      <p style="margin-top: var(--space-3)">
+        <strong class="mono">{{ "%.0f"|format(100 * transnacional.fracao_transnacional) }}%</strong>
+        dos eventos com país identificado são transnacionais.
+      </p>
+      {% endif %}
+      <p class="empty-note" style="margin-top: var(--space-2)">
+        Transnacional é atributo <em>derivado</em> (mesma empresa + janela + ≥2 países),
+        nunca extraído de um documento isolado. "Sem país" é falha de extração, contada
+        à parte para não maquiar a fração acima.
+      </p>
+    </div>
+    <div class="card">
+      <h3>Rota de entrada dos documentos</h3>
+      <div class="stat-row">
+        <div class="stat">Rotina (fontes cadastradas): <strong>{{ rota_entrada.rotina }}</strong></div>
+        <div class="stat">Descoberta (varredura): <strong>{{ rota_entrada.descoberta }}</strong></div>
+      </div>
+      {% if rota_entrada.descoberta == 0 %}
+      <p class="empty-note" style="margin-top: var(--space-2)">
+        Zero pela descoberta: tudo que existe veio das fontes já cadastradas. O escopo
+        declarado do projeto é global — este número a zero é o quanto disso ainda não está
+        acontecendo.
+      </p>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="card chart-card" style="margin-top: var(--space-5)">
     <h3>Eventos por semana</h3>
     {{ grafico_serie | safe }}
   </div>

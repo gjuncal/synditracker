@@ -28,8 +28,17 @@ class ChaveBloco:
         )
 
 
+class DataDeEventoInvalida(ValueError):
+    """Data que não é ISO-8601 completa. Existe para quem chama poder PULAR o evento em
+    vez de derrubar o estágio: antes de 2026-08-25 um único `data_evento` com precisão
+    parcial vindo do LLM ("2025-07") abortava a cadeia inteira da UI."""
+
+
 def _bucket_inicio(data_evento: str, janela_dias: int) -> str:
-    d = date.fromisoformat(data_evento[:10])  # aceita ISO-8601 com ou sem horário
+    try:
+        d = date.fromisoformat(data_evento[:10])  # aceita ISO-8601 com ou sem horário
+    except ValueError as exc:
+        raise DataDeEventoInvalida(f"data de evento não é ISO-8601: {data_evento!r}") from exc
     epoca = date(1970, 1, 1)
     indice_bucket = (d - epoca).days // janela_dias
     return (epoca + timedelta(days=indice_bucket * janela_dias)).isoformat()

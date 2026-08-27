@@ -17,12 +17,18 @@ provedor_padrao: gdelt
 rotacao_paises: [BR, IN, ZA, ID, PH, MX, CO, DE, FR, ES, IT, PL, GB, US, JP, KR, NG, KE, BD, TH]
 
 templates:
+  # REVISÃO 2026-08-26 (onda 2.3, MELHORIAS_DESCOBERTA.md): cada template roda com
+  # `sourcelang:<idioma>`, então uma frase que não existe no idioma daquele braço é um
+  # braço morto — ele filtra por língua e depois procura uma expressão que aquela língua
+  # não usa. Três defeitos corrigidos abaixo: faltava a frase em alemão aqui, faltava a
+  # em espanhol em `campanha_denuncia`, e `acordo_marco_global` trazia
+  # "Internationale Rahmenvereinkommen", que não é palavra em alemão.
   - categoria: queixa_ocde_pcn
     prioridade: alta
     idiomas: [en, fr, de, es]
     padrao: >-
       ("National Contact Point" OR "Point de contact national" OR "Punto Nacional de
-      Contacto") near20:"{termo_sindical}"
+      Contacto" OR "Nationale Kontaktstelle") near20:"{termo_sindical}"
 
   - categoria: queixa_oit
     prioridade: alta
@@ -43,7 +49,7 @@ templates:
     idiomas: [en, pt, es, de]
     padrao: >-
       ("Global Framework Agreement" OR "Acordo Marco Global" OR "Acuerdo Marco
-      Global" OR "Internationale Rahmenvereinkommen")
+      Global" OR "Internationale Rahmenvereinbarung")
 
   - categoria: boicote
     prioridade: alta
@@ -60,26 +66,35 @@ templates:
   - categoria: greve_total
     prioridade: media
     idiomas: [pt, es, en, fr, de, it]
-    padrao: '(theme:STRIKE) repeat2:"{termo_sindical}" sourcecountry:{pais}'
+    # SEM parênteses em volta de `theme:STRIKE`: o GDELT recusa a consulta inteira
+    # com "Parentheses may only be used around OR'd statements." — verificado ao vivo
+    # em 2026-08-26. Parêntese só é válido em volta de lista com OR.
+    padrao: 'theme:STRIKE repeat2:"{termo_sindical}" sourcecountry:{pais}'
 
   - categoria: paralisacao
     prioridade: media
-    idiomas: [pt, en]
-    padrao: 'repeat2:"{termo_sindical}" (paralisação OR "work stoppage" OR walkout)'
+    idiomas: [pt, en, es]
+    padrao: >-
+      repeat2:"{termo_sindical}" (paralisação OR "work stoppage" OR walkout OR
+      "paro laboral")
 
   - categoria: campanha_denuncia
     prioridade: media
     idiomas: [en, pt, es]
     padrao: >-
       repeat2:"{termo_sindical}" ("labour rights violation" OR "violação de
-      direitos trabalhistas")
+      direitos trabalhistas" OR "violación de derechos laborales")
 
   - categoria: coalizao_com_ong
     prioridade: baixa
-    idiomas: [en]
-    padrao: 'repeat2:"{termo_sindical}" ("civil society coalition" OR "NGO coalition")'
+    idiomas: [en, pt, es]
+    padrao: >-
+      repeat2:"{termo_sindical}" ("civil society coalition" OR "NGO coalition" OR
+      "coalizão da sociedade civil" OR "coalición de la sociedad civil")
 
   - categoria: criacao_de_rede
     prioridade: baixa
-    idiomas: [en]
-    padrao: 'repeat2:"{termo_sindical}" ("global union alliance" OR "workers network")'
+    idiomas: [en, pt, es]
+    padrao: >-
+      repeat2:"{termo_sindical}" ("global union alliance" OR "workers network" OR
+      "rede sindical" OR "red sindical")

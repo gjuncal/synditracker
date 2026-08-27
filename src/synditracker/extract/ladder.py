@@ -81,8 +81,14 @@ def extrair(
         if seletor is not None:
             return seletor
 
-    texto_html = html.decode("utf-8", errors="replace")
-    trafilatura_result = extrair_trafilatura(texto_html, url)
+    # Bytes CRUS, não `decode("utf-8", errors="replace")`. O trafilatura lê a declaração
+    # de charset do próprio documento; decodificar antes com encoding fixo destrói essa
+    # informação e, com ela, o texto inteiro de qualquer página em encoding legado —
+    # windows-1256 (árabe), GB2312/Big5 (chinês), windows-1251 (cirílico), Shift-JIS.
+    # Medido em 2026-08-26: numa página real em windows-1256, 81 caracteres árabes
+    # sobreviviam de 4.493. O `lxml.fromstring` no topo desta função sempre recebeu
+    # bytes e sempre leu o charset certo — só este degrau estava quebrado.
+    trafilatura_result = extrair_trafilatura(html, url)
 
     titulo_meta = parcial.titulo if parcial else None
     data_pub_meta = parcial.data_pub if parcial else None

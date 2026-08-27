@@ -18,9 +18,9 @@ Regras obrigatórias:
   rede de base específica, ex.: sindicato de uma categoria numa cidade). Na dúvida entre
   dois níveis, escolha o mais amplo — é mais fácil um humano restringir depois do que
   reconstruir a hierarquia perdida.
-- "spans_evidencia": para cada campo preenchido, cite o trecho LITERAL do "Texto:" abaixo
-  que sustenta esse campo, com os offsets de caractere onde esse trecho começa e termina
-  — contando a partir de 0 no início do "Texto:" abaixo, não no prompt inteiro.
+- "spans_evidencia": cite de 2 a 5 trechos LITERAIS do "Texto:" abaixo que sustentam a
+  extração — copiados caractere por caractere, sem reescrever nem resumir. NÃO calcule
+  posição nem offset: a localização de cada trecho é feita depois, no código.
 - "paises": códigos ISO 3166-1 alpha-2, só dos países onde o EVENTO aconteceu (não onde a
   organização tem sede, se for diferente).
 - "resumo": 1-2 frases objetivas e factuais, sem opinião nem adjetivo de valor.

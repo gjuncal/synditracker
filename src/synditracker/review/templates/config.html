@@ -31,6 +31,46 @@
     </form>
   </div>
 
+  <h2 style="margin-bottom: var(--space-3)">Provedores de busca</h2>
+  <div class="card" style="margin-bottom: var(--space-5)">
+    <p style="margin-bottom: var(--space-3)">
+      A descoberta tenta os provedores nesta ordem, e cai para o seguinte quando um falha:
+      <strong class="mono">{{ cascata_busca | join(" → ") }}</strong>
+    </p>
+    {% if "mediacloud" in cascata_busca %}
+    <p style="margin-bottom: var(--space-3)">
+      Chave do Media Cloud: <span class="mono">{{ chave_busca_mascarada }}</span>
+    </p>
+    {% else %}
+    <p style="margin-bottom: var(--space-3); color: var(--text-faint)">
+      O <strong>Media Cloud</strong> é gratuito (cadastro em
+      <span class="mono">search.mediacloud.org</span>) e cobre imprensa que os outros dois
+      não alcançam — numa consulta idêntica, GDELT e Bing devolveram zero domínios em comum.
+      Sem chave, a busca roda só com os outros dois.
+    </p>
+    {% endif %}
+    <form method="post" action="/config/chave-busca">
+      <div class="field">
+        <label for="chave-busca-cfg">
+          {{ "Trocar a chave do Media Cloud" if chave_busca_mascarada else "Colar a chave do Media Cloud" }}
+        </label>
+        <input type="password" id="chave-busca-cfg" name="chave_busca" autocomplete="off" placeholder="opcional" />
+      </div>
+      <div style="display:flex; gap: var(--space-3); align-items:center; margin-bottom: var(--space-3)">
+        <button type="button" class="btn" hx-post="/config/testar-busca" hx-include="#chave-busca-cfg" hx-target="#resultado-busca-cfg" hx-swap="innerHTML">
+          Testar busca
+        </button>
+      </div>
+      <div id="resultado-busca-cfg"></div>
+      <button type="submit" class="btn btn-primary">Salvar chave</button>
+      {% if chave_busca_mascarada %}
+      <p style="margin-top: var(--space-3); color: var(--text-faint); font-size: 0.85rem">
+        Salvar com o campo vazio remove a chave e tira o Media Cloud da busca.
+      </p>
+      {% endif %}
+    </form>
+  </div>
+
   <h2 style="margin-bottom: var(--space-3)">Teto de gasto mensal</h2>
   <div class="card" style="margin-bottom: var(--space-5)">
     <p style="margin-bottom: var(--space-3)">
@@ -52,6 +92,42 @@
     <p class="empty-note" style="margin-top: var(--space-3)">
       Ao alcançar o teto, uma busca em andamento para com segurança — o que já foi
       processado continua salvo, nada se perde.
+    </p>
+  </div>
+
+  <h2 style="margin-bottom: var(--space-3)">Coleta automática</h2>
+  <div class="card" style="margin-bottom: var(--space-5)">
+    <p style="margin-bottom: var(--space-3)">
+      Busca novidades sozinho enquanto o programa estiver aberto, sem você precisar
+      clicar. Cada fonte continua sendo respeitada na frequência que ela declarou —
+      um site marcado como diário não é buscado de hora em hora, mesmo com o intervalo
+      curto aqui embaixo.
+    </p>
+    <form method="post" action="/config/coleta-automatica" style="display:flex; align-items:flex-end; gap: var(--space-3); flex-wrap: wrap">
+      <label class="checkbox" style="margin-bottom: var(--space-2)">
+        <input type="checkbox" name="ligado" value="on" {{ 'checked' if coleta_automatica }} />
+        Buscar sozinho
+      </label>
+      <div class="field" style="margin-bottom: 0">
+        <label for="intervalo-input">A cada quantas horas</label>
+        <input type="number" id="intervalo-input" name="intervalo_h" min="1" max="168" value="{{ intervalo_automatico_h }}" style="min-width: 90px" />
+      </div>
+      <button type="submit" class="btn btn-primary" style="margin-bottom: var(--space-2)">Salvar</button>
+    </form>
+    {% if agendador and agendador.ligado %}
+    <div class="statusbar" style="margin-top: var(--space-4)">
+      <span class="tick">⏱</span>
+      <span class="txt">
+        <b>Ligada</b>
+        {%- if agendador.proxima_em %} próxima verificação por volta de {{ agendador.proxima_em[11:16] }} UTC{% endif %}
+        {%- if agendador.ultima_em %} · última rodada iniciada {{ agendador.ultima_em[11:16] }} UTC{% endif %}
+      </span>
+    </div>
+    {% endif %}
+    <p class="empty-note" style="margin-top: var(--space-3)">
+      Só funciona com o programa aberto — não é um serviço que roda com o computador
+      desligado. O teto de gasto acima continua valendo: alcançado o limite, a coleta
+      automática para de disparar até o mês virar.
     </p>
   </div>
 

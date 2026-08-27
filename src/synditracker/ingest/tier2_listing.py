@@ -25,7 +25,7 @@ from synditracker.db import repo
 from synditracker.db.repo import FonteDB
 from synditracker.extract.hashing import content_hash
 from synditracker.extract.ladder import extrair
-from synditracker.ingest.fetch import Fetcher
+from synditracker.ingest.fetch import STATUS_SEM_CORPO, Fetcher
 from synditracker.ingest.store_raw import arquivar
 from synditracker.ingest.urlnorm import canonicalizar, dominio_de
 from synditracker.models import PlanoDeColeta
@@ -48,7 +48,7 @@ class AcumuladorDescoberta(Protocol):
 @dataclass
 class ResultadoTier2:
     fonte_slug: str
-    status: str  # "ok" | "not_modified" | "erro" | "robots_bloqueado"
+    status: str  # "ok" | "not_modified" | "erro" | "robots_bloqueado" | "limite_taxa"
     itens_na_listagem: int = 0
     novos: int = 0
     duplicados: int = 0
@@ -86,11 +86,7 @@ def ingest_listagem(
             etag=fonte.etag if pagina_atual == 0 else None,
             last_modified=fonte.last_modified if pagina_atual == 0 else None,
         )
-        if pagina_atual == 0 and resultado_fetch.status in (
-            "not_modified",
-            "erro",
-            "robots_bloqueado",
-        ):
+        if pagina_atual == 0 and resultado_fetch.status in STATUS_SEM_CORPO:
             return ResultadoTier2(
                 fonte_slug=fonte.slug, status=resultado_fetch.status, erro=resultado_fetch.erro
             )

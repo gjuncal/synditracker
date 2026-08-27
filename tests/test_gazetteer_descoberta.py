@@ -85,6 +85,81 @@ def test_descoberta_nao_passa_generico_sem_verbo() -> None:
     assert not resultado.passou
 
 
+# ═════════ Cobertura de idioma e categorização (onda 2.1, MELHORIAS_DESCOBERTA.md) ═════════
+
+# Vazio desde 2026-08-27. `de: gewerkschaft` ficou aqui como exceção conhecida por uma
+# rodada inteira: era categorização errada, mas removê-la sozinha zerava o recall do
+# alemão, porque era a ÚNICA coisa fazendo o idioma passar — pelo motivo errado, com a
+# mesma palavra satisfazendo os dois lados do `E`. Fechada em §6c, medindo antes: os
+# verbos alemães foram ampliados e a composição passou a ser resolvida no código
+# (`IDIOMAS_QUE_COMPOEM`), e só então a palavra saiu. 3/10 → 11/13 em frases reais.
+_SOBREPOSICAO_CONHECIDA: set[tuple[str, str]] = set()
+
+
+def _real() -> GazetteerDescobertaConfig:
+    return load_gazetteer_descoberta(get_settings().config_dir / "gazetteer_descoberta.yaml")
+
+
+def test_todo_idioma_com_termo_generico_tem_verbo_de_acao() -> None:
+    """A regra é `(ator OU genérico) E verbo`. Idioma com termo genérico e nenhum verbo
+    tem recall estruturalmente NULO — o `E` nunca fecha. Era o caso de ar/zh/hi/bn/id
+    até 2026-08-26, com `rotacao_paises` listando IN, ID, BD e PH."""
+    config = _real()
+    sem_verbo = sorted(set(config.termos_genericos) - set(config.verbos_acao))
+    assert sem_verbo == [], f"idiomas com termo genérico e sem verbo de ação: {sem_verbo}"
+
+
+def test_termo_generico_e_verbo_nao_se_sobrepoem() -> None:
+    """Genérico é substantivo de ATOR/TEMA; verbo é AÇÃO. Um termo nas duas listas faz
+    UMA palavra satisfazer a conjunção inteira, e o `E` vira um `OU` disfarçado — foi o
+    que acontecia com a palavra de greve em ar/zh/hi/bn/id."""
+    config = _real()
+    sobrepostos = {
+        (idioma, termo)
+        for idioma, genericos in config.termos_genericos.items()
+        for termo in set(genericos) & set(config.verbos_acao.get(idioma, []))
+    }
+    assert sobrepostos <= _SOBREPOSICAO_CONHECIDA, (
+        "termo em `termos_genericos` E `verbos_acao`: "
+        f"{sorted(sobrepostos - _SOBREPOSICAO_CONHECIDA)}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("idioma", "texto"),
+    [
+        ("zh", "全国总工会宣布工人举行罢工抗议新的劳动法，要求提高工资"),
+        ("hi", "श्रमिक संघ ने नए श्रम कानून के विरोध में हड़ताल की घोषणा की"),
+        ("bn", "শ্রমিক ইউনিয়ন নতুন শ্রম আইনের প্রতিবাদে ধর্মঘটের ঘোষণা দিয়েছে"),
+        ("id", "Serikat pekerja mengumumkan mogok kerja memprotes undang-undang baru"),
+        ("ar", "أعلن الاتحاد العام لنقابات العمال إضرابا عاما احتجاجا على قانون العمل"),
+        ("pt", "O sindicato dos trabalhadores anunciou greve geral contra a nova lei"),
+        ("en", "The trade union called a strike at the distribution centre"),
+    ],
+)
+def test_gazetteer_real_reconhece_acao_no_idioma(idioma: str, texto: str) -> None:
+    """Aceite da onda 2.1: os cinco idiomas antes bloqueados passam, com evidência
+    independente dos dois lados da conjunção."""
+    resultado = CompiledGazetteer(_real(), modo="descoberta").passa(texto)
+    assert resultado.passou, f"{idioma} não passou"
+    lado_ator = set(resultado.termos_ator) | set(resultado.termos_generico)
+    assert lado_ator - set(resultado.termos_verbo), (
+        f"{idioma}: toda a evidência veio de termos que estão nas duas listas"
+    )
+
+
+@pytest.mark.parametrize(
+    ("idioma", "texto"),
+    [
+        ("zh", "该公司公布第三季度财务业绩，利润大幅增长"),
+        ("id", "Perusahaan mengumumkan hasil keuangan kuartal ketiga dengan laba meningkat"),
+        ("pt", "A empresa divulgou os resultados financeiros do trimestre"),
+    ],
+)
+def test_gazetteer_real_recusa_noticia_sem_acao(idioma: str, texto: str) -> None:
+    assert not CompiledGazetteer(_real(), modo="descoberta").passa(texto).passou
+
+
 def test_modo_alvo_e_o_default_e_nao_muda_comportamento() -> None:
     """Prova de não-regressão: o construtor sem `modo=` continua sendo o Tier 0 de
     sempre — nenhuma calibração do M3 se move."""

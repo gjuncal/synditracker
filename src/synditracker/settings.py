@@ -37,6 +37,22 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("SYNDITRACKER_OPENROUTER_API_KEY", "OPENROUTER_API_KEY"),
     )
 
+    # Mesma tolerância da chave da OpenRouter: aceita a variável sem o prefixo do
+    # projeto, porque quem já usa Media Cloud costuma tê-la exportada na máquina.
+    # Ausente = provedor simplesmente não entra na cascata (discover/mediacloud.py).
+    mediacloud_api_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("SYNDITRACKER_MEDIACLOUD_API_KEY", "MEDIACLOUD_API_KEY"),
+    )
+
+    # Quantas chamadas de LLM em voo ao mesmo tempo nos estágios de `jobs/stages.py`.
+    # 1 = serial, o comportamento anterior. O gargalo do pipeline é RELÓGIO, não dinheiro:
+    # medido em 2026-08-26, 2.000 documentos custam US$ 2,05 e ~24 h em série. A taxa de
+    # falha de schema medida ficou PLANA entre grau 1, 4 e 8 — a concorrência não degrada
+    # a aderência, então o teto conservador aqui é sobre educação com o provedor, não
+    # sobre qualidade.
+    concorrencia_llm: int = Field(default=4, ge=1, le=16)
+
     review_host: str = "127.0.0.1"
     review_port: int = 8420
 

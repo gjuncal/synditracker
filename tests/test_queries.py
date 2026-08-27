@@ -86,3 +86,83 @@ def test_gerar_sem_termo_no_idioma_cai_para_ingles() -> None:
     consultas = gerar(_config_teste(), termos_genericos={"en": ["union"]})
     boicote_pt = next(c for c in consultas if c.categoria == "boicote" and c.idioma == "pt")
     assert "union" in boicote_pt.texto
+
+
+# ═══════ Janela de termos genéricos (onda 2.2, MELHORIAS_DESCOBERTA.md) ═══════
+#
+# Antes: `termos[0]` e ponto. O português tem 16 termos no gazetteer e só "sindicato"
+# virava consulta — os outros 15 só serviam de peneira, depois que o documento já tinha
+# chegado por outro caminho.
+
+_MUITOS_PT = {"pt": ["sindicato", "sindical", "central sindical", "negociação coletiva"]}
+
+
+class TestJanelaDeTermos:
+    def test_um_braco_por_termo_da_janela(self) -> None:
+        consultas = gerar(_config_teste(), termos_genericos=_MUITOS_PT, termos_por_braco=3)
+        boicote_pt = [c for c in consultas if c.categoria == "boicote" and c.idioma == "pt"]
+        assert len(boicote_pt) == 3
+        assert len({c.texto for c in boicote_pt}) == 3, "cada braço tem texto próprio"
+        assert len({c.chave for c in boicote_pt}) == 3, "chaves distintas por termo"
+
+    def test_janela_gira_por_rodada_e_cobre_a_lista_inteira(self) -> None:
+        vistos: set[str] = set()
+        for rodada in range(4):
+            for c in gerar(
+                _config_teste(), termos_genericos=_MUITOS_PT, rodada=rodada, termos_por_braco=2
+            ):
+                if c.categoria == "boicote" and c.idioma == "pt":
+                    vistos.update(t for t in _MUITOS_PT["pt"] if f'"{t}"' in c.texto)
+        nunca = set(_MUITOS_PT["pt"]) - vistos
+        assert vistos == set(_MUITOS_PT["pt"]), f"termos nunca consultados: {nunca}"
+
+    def test_lista_menor_que_a_janela_nao_repete(self) -> None:
+        consultas = gerar(
+            _config_teste(), termos_genericos={"pt": ["sindicato"]}, termos_por_braco=3
+        )
+        boicote_pt = [c for c in consultas if c.categoria == "boicote" and c.idioma == "pt"]
+        assert len(boicote_pt) == 1
+
+    def test_janela_de_um_reproduz_o_comportamento_antigo(self) -> None:
+        """Prova de que a mudança é uma generalização, não uma troca: com janela 1, a
+        saída é exatamente a de antes."""
+        consultas = gerar(_config_teste(), termos_genericos=_MUITOS_PT, termos_por_braco=1)
+        assert len(consultas) == 3  # boicote×(pt,en) + greve_total×pt
+        boicote_pt = next(c for c in consultas if c.categoria == "boicote" and c.idioma == "pt")
+        assert '"sindicato"' in boicote_pt.texto
+
+
+def test_config_real_gera_mais_bracos_que_templates() -> None:
+    """Aceite da onda 2.2 contra o arquivo de verdade: 33 braços era o teto anterior
+    (um por template×idioma)."""
+    settings = get_settings()
+    from synditracker.filter.gazetteer import load_gazetteer_descoberta
+
+    config = load_consultas(settings.consultas_path)
+    gaz = load_gazetteer_descoberta(settings.gazetteer_descoberta_path)
+    consultas = gerar(config, termos_genericos=gaz.termos_genericos)
+    pares_template_idioma = sum(len(t.idiomas) for t in config.templates)
+    assert len(consultas) > pares_template_idioma
+
+    # A identidade de uma busca é (texto, idioma), não o texto: `gdelt.buscar`
+    # acrescenta `sourcelang:` no envio, então o mesmo texto em pt e es são DUAS buscas.
+    # Já texto repetido no MESMO idioma é braço desperdiçado.
+    pares = [(c.texto, c.idioma) for c in consultas]
+    assert len(set(pares)) == len(pares), "braço duplicado dentro do mesmo idioma"
+
+
+def test_template_sem_termo_sindical_nao_multiplica_bracos() -> None:
+    """`acordo_marco_global` não usa `{termo_sindical}` — a consulta é a lista de nomes
+    do instrumento. Girar a janela de termos nele produziria N braços de texto idêntico."""
+    settings = get_settings()
+    from synditracker.filter.gazetteer import load_gazetteer_descoberta
+
+    config = load_consultas(settings.consultas_path)
+    gaz = load_gazetteer_descoberta(settings.gazetteer_descoberta_path)
+    consultas = gerar(config, termos_genericos=gaz.termos_genericos, termos_por_braco=3)
+
+    sem_termo = next(t for t in config.templates if "{termo_sindical}" not in t.padrao)
+    bracos = [c for c in consultas if c.categoria == sem_termo.categoria]
+    assert len(bracos) == len(sem_termo.idiomas), (
+        f"{sem_termo.categoria}: {len(bracos)} braços para {len(sem_termo.idiomas)} idiomas"
+    )
