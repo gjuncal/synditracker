@@ -27,11 +27,21 @@ def migrated_conn(tmp_path: Path) -> Iterator[sqlite3.Connection]:
 # "sem chave configurada" enxergam a chave de verdade e falham, imprimindo o valor no
 # output do pytest quando o assert quebra (era o caso antes de 2026-08-25). O mesmo
 # vale para um `.env` preenchido no repositório, lido via `Settings.model_config`.
+# TODA variável que `settings.py` aceita como chave de provedor precisa estar aqui — a
+# lista é a defesa, e uma chave que entra no projeto sem entrar nesta lista reabre o
+# buraco em silêncio. Foi o que aconteceu com o Media Cloud: ele chegou na onda 3.4 com
+# `AliasChoices("SYNDITRACKER_MEDIACLOUD_API_KEY", "MEDIACLOUD_API_KEY")`, ninguém
+# acrescentou as duas aqui, e os testes de `test_config_chave_busca.py` que prometem
+# "sem chave, não toca a rede" passaram a bater no search.mediacloud.org DE VERDADE em
+# qualquer máquina com a chave exportada — inclusive gastando cota real do usuário.
+# Ambos os nomes de cada chave, porque `AliasChoices` aceita os dois.
 _VARS_DE_CHAVE = (
     "OPENROUTER_API_KEY",
     "SYNDITRACKER_OPENROUTER_API_KEY",
     "SYNDITRACKER_DEEPSEEK_API_KEY",
     "SYNDITRACKER_ANTHROPIC_API_KEY",
+    "MEDIACLOUD_API_KEY",
+    "SYNDITRACKER_MEDIACLOUD_API_KEY",
 )
 
 

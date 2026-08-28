@@ -4,7 +4,9 @@ adapter não está registrado."""
 
 from __future__ import annotations
 
+import json
 import sqlite3
+from datetime import date, timedelta
 from pathlib import Path
 
 import httpx
@@ -16,46 +18,61 @@ from synditracker.ingest.fetch import Fetcher
 from synditracker.ingest.tier3_adapter import ingest_adapter
 from synditracker.models import PlanoDeColeta
 
-_POSTS_JSON = b"""
-[
-  {
-    "slug": "greve-metalurgicos-exemplo",
-    "title": {"rendered": "Greve dos metalurgicos entra no terceiro dia"},
-    "date": "2026-08-01T10:00:00",
-    "link": "https://admin.industriall-union.org/greve-metalurgicos-exemplo/"
-  },
-  {
-    "slug": "acordo-marco-empresa-exemplo",
-    "title": {"rendered": "Acordo marco global assinado com empresa exemplo"},
-    "date": "2026-07-28T09:00:00",
-    "link": "https://admin.industriall-union.org/acordo-marco-empresa-exemplo/"
-  }
-]
-"""
+# Datas RELATIVAS a hoje, nunca absolutas. A versão anterior fixava "2026-08-01" e
+# "2026-07-28" contra a `janela_dias` (padrão 30) que `ingest/tier2_listing.py` calcula
+# a partir de `date.today()`. Funcionou até 2026-08-28: o corte andou de 28/07 para
+# 29/07, o segundo item caiu fora da janela, `novos` virou 1 e o teste quebrou sozinho
+# — sem uma linha de código ter mudado, e falhando com um `1 != 2` que não diz nada
+# sobre a causa. O assunto deste teste é a reconstrução da URL PÚBLICA a partir do
+# slug; a janela é incidental, então os itens têm que estar sempre dentro dela.
+_DIAS_ATRAS_1 = 2
+_DIAS_ATRAS_2 = 5
 
-_ARTIGO_HTML_1 = b"""
+
+def _data_iso(dias_atras: int) -> str:
+    return (date.today() - timedelta(days=dias_atras)).isoformat()
+
+
+_POSTS_JSON = json.dumps(
+    [
+        {
+            "slug": "greve-metalurgicos-exemplo",
+            "title": {"rendered": "Greve dos metalurgicos entra no terceiro dia"},
+            "date": f"{_data_iso(_DIAS_ATRAS_1)}T10:00:00",
+            "link": "https://admin.industriall-union.org/greve-metalurgicos-exemplo/",
+        },
+        {
+            "slug": "acordo-marco-empresa-exemplo",
+            "title": {"rendered": "Acordo marco global assinado com empresa exemplo"},
+            "date": f"{_data_iso(_DIAS_ATRAS_2)}T09:00:00",
+            "link": "https://admin.industriall-union.org/acordo-marco-empresa-exemplo/",
+        },
+    ]
+).encode()
+
+_ARTIGO_HTML_1 = f"""
 <html><body><article>
 <h1>Greve dos metalurgicos entra no terceiro dia</h1>
-<time datetime="2026-08-01T10:00:00+00:00">01/08/2026</time>
+<time datetime="{_data_iso(_DIAS_ATRAS_1)}T10:00:00+00:00">{_DIAS_ATRAS_1} dias atras</time>
 <p>Trabalhadores metalurgicos da fabrica exemplo mantem a greve pelo terceiro dia
 consecutivo, exigindo reajuste salarial e melhores condicoes de seguranca no trabalho
 para toda a categoria profissional da regiao industrial.</p>
 <p>O sindicato local afirma que a paralisacao continua ate que a empresa apresente uma
 nova proposta de negociacao coletiva para os trabalhadores da unidade fabril.</p>
 </article></body></html>
-"""
+""".encode()
 
-_ARTIGO_HTML_2 = b"""
+_ARTIGO_HTML_2 = f"""
 <html><body><article>
 <h1>Acordo marco global assinado com empresa exemplo</h1>
-<time datetime="2026-07-28T09:00:00+00:00">28/07/2026</time>
+<time datetime="{_data_iso(_DIAS_ATRAS_2)}T09:00:00+00:00">{_DIAS_ATRAS_2} dias atras</time>
 <p>A federacao sindical internacional assinou um acordo marco global com a empresa
 exemplo, estabelecendo padroes minimos de direitos trabalhistas em todas as operacoes
 da companhia ao redor do mundo, incluindo liberdade sindical e negociacao coletiva.</p>
 <p>O acordo cobre dezenas de milhares de trabalhadores em multiplos paises onde a
 empresa opera fabricas e centros de distribuicao.</p>
 </article></body></html>
-"""
+""".encode()
 
 
 def _seed_fonte(conn: sqlite3.Connection) -> FonteDB:
@@ -110,6 +127,9 @@ def test_ingest_adapter_industriall(
 
     assert resultado.status == "ok"
     assert resultado.itens_descobertos == 2
+    # Antes de `novos`: se a fixture voltar a envelhecer, é ISTO que quebra, e o nome do
+    # campo diz na hora que o problema é a janela e não a ingestão.
+    assert resultado.fora_da_janela == 0
     assert resultado.novos == 2
 
     docs = migrated_conn.execute(
