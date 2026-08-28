@@ -42,6 +42,63 @@
     <span class="cta-custo">custo estimado ≈ US$ {{ "%.3f"|format(custo_estimado) }}</span>
     {% endif %}
   </div>
+  <div class="descoberta-bloco" style="margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--linha)">
+    <p style="margin-bottom: var(--space-3); color: var(--text-muted); font-size: 0.9rem">
+      <b style="color: var(--text)">Descobrir fontes novas</b> — sai procurando ação sindical
+      em sites que você não cadastrou, em vários idiomas. Procurar é grátis: o custo é só
+      a leitura do que for encontrado.
+    </p>
+
+    <form method="post" action="/config/varredura" id="form-varredura" class="field-row" style="margin-bottom: var(--space-2)">
+      <div class="field">
+        <label for="k-alvos">Quantos lugares visitar</label>
+        <input type="number" id="k-alvos" name="k_alvos" min="1" max="500" value="{{ k_alvos_varredura }}" />
+      </div>
+      <div class="field">
+        <label for="orc-fetches">Teto de requisições</label>
+        <input type="number" id="orc-fetches" name="orcamento_fetches" min="1" max="20000" value="{{ orcamento_fetches_varredura }}" />
+      </div>
+      <button type="submit" class="btn">Salvar</button>
+    </form>
+
+    <div style="display:flex; gap: var(--space-2); flex-wrap:wrap; align-items:center; margin-bottom: var(--space-3)">
+      <span class="cta-custo">Sugestões:</span>
+      <button type="button" class="btn btn-sm" data-preset="10,60">Rápido — 10 lugares</button>
+      <button type="button" class="btn btn-sm" data-preset="50,300">Semanal — 50 lugares</button>
+      <button type="button" class="btn btn-sm" data-preset="200,1200">Completo — 200 lugares</button>
+    </div>
+
+    {% if estimativa_varredura %}
+    <div class="log-linha" style="margin-bottom: var(--space-3)">
+      Com <b>{{ estimativa_varredura.k_alvos }}</b> lugar(es), a expectativa é encontrar
+      <b>~{{ estimativa_varredura.documentos_esperados }}</b> notícia(s) e gastar
+      <b class="mono">US$ {{ "%.3f"|format(estimativa_varredura.custo_usd) }}</b> de leitura
+      {%- if estimativa_varredura.medido %}
+      — média das últimas {{ estimativa_varredura.execucoes_medidas }} varredura(s) deste banco.
+      {%- else %}
+      — estimativa inicial; vira medição depois da primeira varredura.
+      {%- endif %}
+    </div>
+    {% if estimativa_varredura.teto_aperta %}
+    <div class="aviso-card" style="margin-bottom: var(--space-3)">
+      <b>O teto pode cortar antes</b>
+      <span>
+        {{ estimativa_varredura.k_alvos }} lugares devem consumir cerca de
+        {{ estimativa_varredura.fetches_esperados }} requisições em média, e o teto está
+        em {{ estimativa_varredura.orcamento_fetches }}. O consumo por lugar é irregular
+        — uma consulta gasta 1, uma página de listagem gasta várias —, então a varredura
+        pode parar antes de visitar tudo. Não é erro; para caber com folga, o teto
+        precisaria de <b>~{{ estimativa_varredura.teto_sugerido }}</b>.
+      </span>
+    </div>
+    {% endif %}
+    {% endif %}
+
+    <div class="cta-principal">
+      <button type="button" class="btn" hx-post="/trabalho/descobrir" hx-target="#trabalho-area" hx-swap="outerHTML">Descobrir fontes novas</button>
+      <span class="cta-custo">respeita o robots.txt de cada site e espera o tempo que ele pedir</span>
+    </div>
+  </div>
 </div>
 
 {% else %}
@@ -49,9 +106,15 @@
   {% if job and job.status == 'concluido' %}
   <div class="statusbar">
     <span class="tick">✓</span>
-    <span class="txt"><b>Última busca concluída</b>{{ job.etapas[-1].detalhe if job.etapas else '' }} · US$ {{ "%.3f"|format(job.custo_usd) }}</span>
+    <span class="txt"><b>{{ job.titulo }} — concluído</b>{{ job.etapas[-1].detalhe if job.etapas else '' }} · US$ {{ "%.3f"|format(job.custo_usd) }}</span>
   </div>
   {% endif %}
+  {# Avisos (incluindo o canário de novidade) precisam SOBREVIVER ao fim do trabalho:
+     são para o usuário ver antes de rodar de novo, e antes deste bloco só apareciam
+     enquanto o cartão estava no estado 'rodando'. #}
+  {% for aviso in (job.avisos if job else []) %}
+  <div class="aviso-card"><b>Aviso</b><span>{{ aviso }}</span></div>
+  {% endfor %}
   <div class="cta-principal">
     <button type="button" class="btn btn-primary btn-xl" hx-post="/trabalho/iniciar" hx-target="#trabalho-area" hx-swap="outerHTML">Buscar novidades</button>
     {% if custo_estimado > 0 %}
@@ -60,5 +123,77 @@
     <span class="cta-custo">nada pendente para ler no momento</span>
     {% endif %}
   </div>
+  <div class="descoberta-bloco" style="margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--linha)">
+    <p style="margin-bottom: var(--space-3); color: var(--text-muted); font-size: 0.9rem">
+      <b style="color: var(--text)">Descobrir fontes novas</b> — sai procurando ação sindical
+      em sites que você não cadastrou, em vários idiomas. Procurar é grátis: o custo é só
+      a leitura do que for encontrado.
+    </p>
+
+    <form method="post" action="/config/varredura" id="form-varredura" class="field-row" style="margin-bottom: var(--space-2)">
+      <div class="field">
+        <label for="k-alvos">Quantos lugares visitar</label>
+        <input type="number" id="k-alvos" name="k_alvos" min="1" max="500" value="{{ k_alvos_varredura }}" />
+      </div>
+      <div class="field">
+        <label for="orc-fetches">Teto de requisições</label>
+        <input type="number" id="orc-fetches" name="orcamento_fetches" min="1" max="20000" value="{{ orcamento_fetches_varredura }}" />
+      </div>
+      <button type="submit" class="btn">Salvar</button>
+    </form>
+
+    <div style="display:flex; gap: var(--space-2); flex-wrap:wrap; align-items:center; margin-bottom: var(--space-3)">
+      <span class="cta-custo">Sugestões:</span>
+      <button type="button" class="btn btn-sm" data-preset="10,60">Rápido — 10 lugares</button>
+      <button type="button" class="btn btn-sm" data-preset="50,300">Semanal — 50 lugares</button>
+      <button type="button" class="btn btn-sm" data-preset="200,1200">Completo — 200 lugares</button>
+    </div>
+
+    {% if estimativa_varredura %}
+    <div class="log-linha" style="margin-bottom: var(--space-3)">
+      Com <b>{{ estimativa_varredura.k_alvos }}</b> lugar(es), a expectativa é encontrar
+      <b>~{{ estimativa_varredura.documentos_esperados }}</b> notícia(s) e gastar
+      <b class="mono">US$ {{ "%.3f"|format(estimativa_varredura.custo_usd) }}</b> de leitura
+      {%- if estimativa_varredura.medido %}
+      — média das últimas {{ estimativa_varredura.execucoes_medidas }} varredura(s) deste banco.
+      {%- else %}
+      — estimativa inicial; vira medição depois da primeira varredura.
+      {%- endif %}
+    </div>
+    {% if estimativa_varredura.teto_aperta %}
+    <div class="aviso-card" style="margin-bottom: var(--space-3)">
+      <b>O teto pode cortar antes</b>
+      <span>
+        {{ estimativa_varredura.k_alvos }} lugares devem consumir cerca de
+        {{ estimativa_varredura.fetches_esperados }} requisições em média, e o teto está
+        em {{ estimativa_varredura.orcamento_fetches }}. O consumo por lugar é irregular
+        — uma consulta gasta 1, uma página de listagem gasta várias —, então a varredura
+        pode parar antes de visitar tudo. Não é erro; para caber com folga, o teto
+        precisaria de <b>~{{ estimativa_varredura.teto_sugerido }}</b>.
+      </span>
+    </div>
+    {% endif %}
+    {% endif %}
+
+    <div class="cta-principal">
+      <button type="button" class="btn" hx-post="/trabalho/descobrir" hx-target="#trabalho-area" hx-swap="outerHTML">Descobrir fontes novas</button>
+      <span class="cta-custo">respeita o robots.txt de cada site e espera o tempo que ele pedir</span>
+    </div>
+  </div>
 </div>
 {% endif %}
+
+<script>
+  // Presets preenchem os dois campos de uma vez. Números vêm da medição real:
+  // ~3 requisições por lugar visitado, com folga de 2x porque alvo de listagem
+  // expande e consome muito mais que alvo de consulta.
+  document.querySelectorAll('[data-preset]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var v = b.dataset.preset.split(',');
+      var k = document.getElementById('k-alvos');
+      var o = document.getElementById('orc-fetches');
+      if (k) k.value = v[0];
+      if (o) o.value = v[1];
+    });
+  });
+</script>

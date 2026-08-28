@@ -42,6 +42,26 @@ def iniciar(request: Request) -> HTMLResponse:
     return _card(request)
 
 
+@router.post("/descobrir", response_class=HTMLResponse)
+def descobrir(request: Request) -> HTMLResponse:
+    """Botão "Descobrir fontes novas" — cadeia `sweep` → `sort`.
+
+    Rota separada de `/iniciar`, e não um parâmetro dela, porque as duas cadeias têm
+    etapas diferentes e riscos diferentes: a rotina fala com fontes que o usuário
+    cadastrou, a varredura fala com quem ela achar. O `JobManager` só deixa uma rodar
+    por vez, então as duas não se atropelam."""
+    settings: Settings = request.app.state.settings
+    jobs = request.app.state.jobs
+
+    def _corpo(estado: JobState, cancelar: threading.Event) -> None:
+        pipeline.rodar_cadeia_descoberta(estado, cancelar, settings)
+
+    jobs.iniciar(
+        titulo="Descobrindo fontes novas", etapas=pipeline.etapas_descoberta(), corpo=_corpo
+    )
+    return _card(request)
+
+
 @router.post("/cancelar", response_class=HTMLResponse)
 def cancelar(request: Request) -> HTMLResponse:
     request.app.state.jobs.cancelar_atual()

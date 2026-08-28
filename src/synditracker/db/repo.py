@@ -365,6 +365,58 @@ def finalizar_varredura(
     )
 
 
+@dataclass(frozen=True)
+class RendimentoVarredura:
+    """Quanto as varreduras ANTERIORES renderam de fato. É o que permite a tela estimar
+    custo e adequação do orçamento com número medido em vez de chute."""
+
+    execucoes: int
+    alvos: int
+    fetches: int
+    documentos: int
+
+    @property
+    def fetches_por_alvo(self) -> float | None:
+        return (self.fetches / self.alvos) if self.alvos else None
+
+    @property
+    def documentos_por_alvo(self) -> float | None:
+        return (self.documentos / self.alvos) if self.alvos else None
+
+
+def rendimento_varreduras(
+    conn: sqlite3.Connection, *, limite: int = 10
+) -> RendimentoVarredura | None:
+    """Agrega as métricas das últimas execuções de `sweep`.
+
+    **Execução com `fetches = 0` é ignorada** — é `--dry-run` (que não toca a rede) ou
+    uma execução em que todos os provedores estavam suspensos por 429. Incluí-las
+    puxaria o rendimento para baixo e a tela subestimaria o custo, que é o erro na
+    direção pior: o usuário planeja com um número e leva outro."""
+    linhas = conn.execute(
+        "SELECT metricas FROM run WHERE comando = 'sweep' AND metricas IS NOT NULL "
+        "ORDER BY id DESC LIMIT ?",
+        (limite,),
+    ).fetchall()
+    execucoes = alvos = fetches = documentos = 0
+    for linha in linhas:
+        try:
+            m = json.loads(linha["metricas"])
+        except (json.JSONDecodeError, TypeError):
+            continue
+        if not isinstance(m, dict) or not m.get("fetches"):
+            continue
+        execucoes += 1
+        alvos += int(m.get("alvos_processados", 0) or 0)
+        fetches += int(m.get("fetches", 0) or 0)
+        documentos += int(m.get("novos", 0) or 0)
+    if not execucoes or not alvos:
+        return None
+    return RendimentoVarredura(
+        execucoes=execucoes, alvos=alvos, fetches=fetches, documentos=documentos
+    )
+
+
 def contar_varreduras(conn: sqlite3.Connection) -> int:
     """Quantas varreduras já foram iniciadas — é o número da RODADA para
     `discover/queries.gerar`, que rotaciona `rotacao_paises` por rodada.

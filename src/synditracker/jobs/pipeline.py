@@ -26,6 +26,16 @@ from synditracker.jobs.runner import EtapaState, JobState
 from synditracker.review import uiconfig
 from synditracker.settings import Settings
 
+# Duas etapas só, contra as seis da rotina: a varredura não tem "peneirar" separado
+# (o Tier 0-D roda dentro do sweep, antes de persistir) nem agrupamento/codificação
+# (documento de varredura vira evento próprio; campanha e Camadas B/C continuam sendo
+# a cadeia de rotina, sobre eventos já ratificados).
+_ETAPAS_DESCOBERTA: tuple[tuple[str, str], ...] = (
+    ("varrer", "Procurando fontes que ainda não conhecemos"),
+    ("classificar", "Lendo o que foi encontrado"),
+)
+
+
 _ETAPAS: tuple[tuple[str, str], ...] = (
     ("coletar", "Baixando notícias das fontes cadastradas"),
     ("peneirar", "Descartando o que não é do tema"),
@@ -38,6 +48,10 @@ _ETAPAS: tuple[tuple[str, str], ...] = (
 
 def _agora() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def etapas_descoberta() -> list[EtapaState]:
+    return [EtapaState(chave=c, rotulo=r) for c, r in _ETAPAS_DESCOBERTA]
 
 
 def etapas_iniciais() -> list[EtapaState]:
@@ -69,6 +83,101 @@ def _parar(estado: JobState, chave: str, parada: stages.Parada) -> None:
         estado.erro = "O limite de gasto do mês foi alcançado. O trabalho parou com segurança."
         estado.erro_codigo = "orcamento"
 
+
+
+def rodar_cadeia_descoberta(
+    estado: JobState, cancelar: threading.Event, settings: Settings
+) -> None:
+    """A cadeia da varredura: `sweep` → `process --stage sort`. É o botão "Descobrir
+    fontes novas" da tela Início.
+
+    **Não é a cadeia de rotina com outro nome, e misturar as duas seria um defeito
+    silencioso:** o Tier 0 da rotina usa `gazetteer.yaml`, a peneira restrita à vertical
+    Amazon, e documento de varredura reprovaria nela quase sempre — sem erro visível, só
+    "0 eventos novos". Por isso as duas filas particionam por `varredura_id`
+    (`repo.documentos_pendentes_tier0` vs `documentos_pendentes_sort`) e por isso o
+    botão é separado.
+
+    O orçamento de fetches vem da tela, não do código: varredura toca sites de
+    terceiros, e quem clica precisa poder ver e mudar quanto vai bater na porta deles.
+    """
+    config_ui = uiconfig.carregar(settings.ui_config_path)
+    teto = config_ui.orcamento_mensal_usd
+
+    # 1. Varrer — busca + fetch + Tier 0-D. Não chama LLM, então não consome o teto
+    #    mensal de gasto; o orçamento aqui é de REQUISIÇÃO, não de dinheiro.
+    etapa = _etapa(estado, "varrer")
+    etapa.status = "rodando"
+    conn = connect(settings.resolved_db_path)
+    try:
+        r_sweep = stages.rodar_sweep(
+            conn, settings,
+            orcamento_fetches=config_ui.orcamento_fetches_varredura,
+            k_alvos=config_ui.k_alvos_varredura,
+            progress=_progress_de(estado, "varrer"), cancel=cancelar,
+        )
+    except stages.EstagioError as exc:
+        etapa.status = "erro"
+        estado.status = "erro"
+        estado.erro = str(exc)
+        estado.erro_codigo = exc.codigo
+        return
+    finally:
+        conn.close()
+
+    provedores = ", ".join(f"{n}={v}" for n, v in sorted(r_sweep.sucessos_por_provedor.items()))
+    etapa.detalhe = f"{r_sweep.novos} documento(s) novo(s) de {r_sweep.candidatos} candidato(s)"
+    etapa.status = "concluida"
+    if provedores:
+        estado.avisos.append(f"Provedores de busca que responderam: {provedores}.")
+    if r_sweep.provedores_suspensos:
+        # Uma varredura inteira rodando no provedor de reserva parece normal na contagem
+        # de documentos — dizer isso em voz alta é o requisito da §4d.
+        estado.avisos.append(
+            "Fora do ar por limite de requisições nesta execução: "
+            f"{', '.join(r_sweep.provedores_suspensos)}."
+        )
+    if r_sweep.cancelada:
+        estado.status = "cancelado"
+        return
+
+    # 2. Classificar — Sorter, taxonomia global do codebook. Aqui sim chama LLM.
+    etapa = _etapa(estado, "classificar")
+    etapa.status = "rodando"
+    conn = connect(settings.resolved_db_path)
+    try:
+        r_sort = stages.rodar_sort(
+            conn, settings, orcamento_mensal_usd=teto,
+            progress=_progress_de(estado, "classificar"), cancel=cancelar,
+        )
+    except stages.EstagioError as exc:
+        etapa.status = "erro"
+        estado.status = "erro"
+        estado.erro = str(exc)
+        estado.erro_codigo = exc.codigo
+        return
+    finally:
+        conn.close()
+
+    estado.custo_usd += r_sort.custo_usd
+    if r_sort.parada:
+        _parar(estado, "classificar", r_sort.parada)
+        return
+    etapa.detalhe = (
+        f"{r_sort.acao_sindical} ação(ões) sindical(is), {r_sort.descartados} descartada(s)"
+    )
+    etapa.status = "concluida"
+
+    # Canário da decisão travada nº 9 — sem ele o seletor apodrece em silêncio. Vai para
+    # `avisos` porque é para o usuário ver ANTES de rodar de novo, não depois.
+    taxa = r_sort.taxa_outro
+    if r_sort.canario_disparou and taxa is not None:
+        estado.avisos.append(
+            f"Atenção: {taxa:.0%} do que foi encontrado não coube em nenhuma categoria "
+            "conhecida (o normal é abaixo de "
+            f"{stages.LIMIAR_CANARIO_OUTRO:.0%}). Vale olhar esses casos antes de "
+            "buscar mais — pode ser vocabulário novo que o codebook ainda não tem."
+        )
 
 def rodar_cadeia_rotina(
     estado: JobState,

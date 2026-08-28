@@ -64,5 +64,43 @@
       {% block content %}{% endblock %}
     </main>
   </div>
+
+  <div id="htmx-erro" role="alert" aria-live="assertive" hidden
+       style="position:fixed; left:50%; bottom:24px; transform:translateX(-50%); z-index:99;
+              max-width:min(680px, 92vw); padding:12px 16px; border-radius:8px;
+              background:var(--warn-soft); color:var(--text);
+              border:1px solid var(--warn); box-shadow:0 4px 16px rgba(0,0,0,.18)"></div>
+  <script>
+    // O HTMX, por padrão, ignora resposta não-2xx: sem swap, sem mensagem, botão que
+    // não faz nada. Foi assim que um botão apontando para uma rota que o processo em
+    // execução não tinha (servidor iniciado antes da atualização — os templates são
+    // relidos do disco, o código não) apareceu para o usuário como "sem output nenhum".
+    // Falha silenciosa é pior que falha feia.
+    (function () {
+      var caixa = document.getElementById('htmx-erro');
+      var timer = null;
+      function mostrar(texto) {
+        caixa.textContent = texto;
+        caixa.hidden = false;
+        clearTimeout(timer);
+        timer = setTimeout(function () { caixa.hidden = true; }, 12000);
+      }
+      document.body.addEventListener('htmx:responseError', function (e) {
+        var s = e.detail.xhr.status;
+        mostrar(
+          s === 404
+            ? 'Esta ação não existe no programa em execução (erro 404). Se o SyndiTracker ' +
+              'foi atualizado enquanto estava aberto, feche e abra de novo.'
+            : 'O servidor respondeu com erro ' + s + '. Nada foi alterado.'
+        );
+      });
+      document.body.addEventListener('htmx:sendError', function () {
+        mostrar('Não foi possível falar com o programa. Ele ainda está aberto?');
+      });
+      document.body.addEventListener('htmx:timeout', function () {
+        mostrar('A resposta demorou demais. A ação pode ainda estar rodando.');
+      });
+    })();
+  </script>
 </body>
 </html>

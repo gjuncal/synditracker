@@ -248,6 +248,33 @@ class TestCanario:
         )
         assert r.taxa_outro is None
 
+    def test_nao_dispara_com_amostra_pequena_por_mais_alta_que_a_taxa_esteja(self) -> None:
+        """Medido na primeira varredura disparada pela UI: 1 documento era ação sindical
+        e caiu em `outro` — "100%", alarme assustador sobre uma amostra de UM. Canário
+        que grita com n=1 é canário que o usuário aprende a ignorar, e aí não serve
+        quando a taxa subir de verdade."""
+        r = stages.ResultadoSort(
+            total=5, acao_sindical=1, descartados=4, falha=0, custo_usd=0.0,
+            por_rota={"novidade": 1, "descartado": 4},
+        )
+        assert r.taxa_outro == 1.0  # a taxa continua sendo calculada e exibida
+        assert r.canario_disparou is False  # o ALARME é que não dispara
+
+    def test_dispara_quando_a_amostra_basta(self) -> None:
+        r = stages.ResultadoSort(
+            total=10, acao_sindical=8, descartados=2, falha=0, custo_usd=0.0,
+            por_rota={"novidade": 4, "proposto": 4, "descartado": 2},
+        )
+        assert r.taxa_outro == 0.5
+        assert r.canario_disparou is True
+
+    def test_amostra_grande_com_taxa_baixa_nao_dispara(self) -> None:
+        r = stages.ResultadoSort(
+            total=20, acao_sindical=20, descartados=0, falha=0, custo_usd=0.0,
+            por_rota={"novidade": 1, "proposto": 19},
+        )
+        assert r.canario_disparou is False
+
     def test_limiar_fica_entre_o_medido_e_o_do_portao(self) -> None:
         """0,25 não é número mágico: acima da taxa medida contra o gold (0/26 = 0%,
         4/30 = 13% contando as chamadas que falharam) e bem abaixo dos 65% que travaram

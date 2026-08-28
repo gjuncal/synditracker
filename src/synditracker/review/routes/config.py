@@ -171,6 +171,34 @@ def salvar_orcamento(request: Request, orcamento_mensal_usd: str = Form("")) -> 
     return RedirectResponse(url="/config", status_code=303)
 
 
+@router.post("/varredura")
+def salvar_varredura(
+    request: Request, k_alvos: str = Form(""), orcamento_fetches: str = Form("")
+) -> RedirectResponse:
+    """Orçamento da varredura de descoberta. Fica na tela Início, ao lado do botão, e
+    não escondido em Configuração: varredura bate em sites de terceiros, e o número que
+    diz o quanto ela bate tem que estar onde a pessoa clica.
+
+    Valor inválido mantém o anterior em vez de virar zero — zero desligaria a varredura
+    em silêncio, e o usuário acharia que o botão quebrou."""
+    atual = uiconfig.carregar(request.app.state.settings.ui_config_path)
+    _atualizar(
+        request,
+        k_alvos_varredura=_inteiro_na_faixa(k_alvos, atual.k_alvos_varredura, 1, 500),
+        orcamento_fetches_varredura=_inteiro_na_faixa(
+            orcamento_fetches, atual.orcamento_fetches_varredura, 1, 20_000
+        ),
+    )
+    return RedirectResponse(url="/", status_code=303)
+
+
+def _inteiro_na_faixa(bruto: str, atual: int, minimo: int, maximo: int) -> int:
+    try:
+        return max(minimo, min(maximo, int(bruto.strip())))
+    except ValueError:
+        return atual
+
+
 @router.post("/coleta-automatica")
 def salvar_coleta_automatica(
     request: Request, ligado: str = Form(""), intervalo_h: str = Form("")

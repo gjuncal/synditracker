@@ -14,6 +14,8 @@ persistidos** — custo zero é o ponto do Tier 0-D, guardar o que ele reprova a
 from __future__ import annotations
 
 import sqlite3
+import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -55,6 +57,19 @@ MAX_LATERAIS_POR_VARREDURA = 100
 # `varredura_id` de uma execução de ensaio. Nunca corresponde a linha nenhuma no banco —
 # é o que permite `--dry-run` devolver um `ResultadoVarredura` completo sem gravar nada.
 VARREDURA_SIMULADA = 0
+
+
+
+def _sem_progresso(atual: int, total: int, detalhe: str) -> None:
+    pass
+
+
+def _rotulo_do_alvo(alvo: Alvo) -> str:
+    """O que a tela mostra enquanto o alvo é processado. Consulta é texto longo de
+    operadores de busca — cortar é melhor que estourar a linha."""
+    if alvo.modalidade == "consulta":
+        return f"consulta ({alvo.idioma or '?'}): {alvo.chave[:48]}"
+    return f"{alvo.modalidade}: {alvo.dominio or alvo.chave[:48]}"
 
 
 def provedores_padrao(mediacloud_api_key: str | None = None) -> list[ProvedorBusca]:
@@ -100,6 +115,10 @@ class ResultadoVarredura:
     # existia antes do item 3.1, estes dois seriam sempre zero.
     alvos_verticais_novos: int = 0
     alvos_laterais_novos: int = 0
+    # Cancelada pelo usuário no meio: o que já entrou está gravado e a varredura fecha
+    # como `concluida` mesmo assim — a fronteira registrou o que aprendeu até aqui, e
+    # marcar como erro faria o painel reportar falha onde houve interrupção.
+    cancelada: bool = False
 
 
 def executar(
@@ -116,6 +135,8 @@ def executar(
     mediacloud_api_key: str | None = None,
     k_alvos: int = 50,
     dry_run: bool = False,
+    progress: Callable[[int, int, str], None] = _sem_progresso,
+    cancel: threading.Event | None = None,
 ) -> ResultadoVarredura:
     agora = datetime.now(UTC)
     tier0d = CompiledGazetteer(gazetteer_descoberta, modo="descoberta")
@@ -150,9 +171,13 @@ def executar(
         resultado.alvos_processados = len(alvos)
 
         if not dry_run:
-            for alvo in alvos:
+            for indice, alvo in enumerate(alvos):
+                if cancel is not None and cancel.is_set():
+                    resultado.cancelada = True
+                    break
                 if resultado.fetches >= orcamento_fetches:
                     break
+                progress(indice, len(alvos), _rotulo_do_alvo(alvo))
                 sucessos = _processar_alvo(
                     conn,
                     alvo,
@@ -167,6 +192,7 @@ def executar(
                 registrar_resultado(
                     conn, alvo.id, sucessos=sucessos, agora_iso=datetime.now(UTC).isoformat()
                 )
+                progress(indice + 1, len(alvos), f"{resultado.novos} documento(s) novo(s)")
 
         if isinstance(provedor, ProvedorEmCascata):
             resultado.sucessos_por_provedor = dict(provedor.sucessos_por_provedor)

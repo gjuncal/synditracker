@@ -30,18 +30,11 @@ from synditracker.db import repo
 from synditracker.db.connection import connect
 from synditracker.db.migrate import apply_migrations
 from synditracker.db.repo import table_counts
-from synditracker.discover.frontier import registrar_alvo
-from synditracker.discover.gdelt import sourcelang_para
-from synditracker.discover.queries import ConsultasError, load_consultas
-from synditracker.discover.queries import gerar as gerar_consultas
-from synditracker.discover.sweep import executar as executar_sweep
 from synditracker.eval.harness import GoldEvento, carregar_gold
 from synditracker.extract.ladder import extrair as extrair_ladder
 from synditracker.filter.gazetteer import GazetteerError, load_gazetteer, load_gazetteer_descoberta
-from synditracker.ingest.fetch import Fetcher
 from synditracker.ingest.registry import RegistryError, load_sources, sync_to_db
 from synditracker.ingest.store_raw import ler as ler_bruto
-from synditracker.ingest.urlnorm import dominio_de
 from synditracker.jobs import stages
 from synditracker.jobs.agendador import normalizar_intervalo as agendador_normalizar_intervalo
 from synditracker.jobs.runner import JobState
@@ -373,105 +366,20 @@ def sweep(
 ) -> None:
     """Varredura semanal de descoberta global. PRECOLETA.md, IMPLEMENTACAO_DESCOBERTA.md.
 
-    Semeia a fronteira (consultas do codebook + domínios já ativos em sources.yaml) e
-    processa até `k_alvos`, respeitando `orcamento_fetches`. Documentos que passam o
-    Tier 0-D de descoberta entram em `documento`; a classificação fila-humana vs.
-    reservatório é do Sorter (M2.7, ainda não implementado — ver task tracking)."""
+    A orquestração (semear a fronteira + executar) vive em `stages.rodar_sweep`, não
+    aqui: a UI web oferece o mesmo botão, e duas semeaduras divergem em silêncio."""
     settings = get_settings()
-
-    try:
-        gazetteer_descoberta = load_gazetteer_descoberta(settings.gazetteer_descoberta_path)
-    except GazetteerError as exc:
-        console.print(f"[red]gazetteer_descoberta.yaml inválido:[/red] {exc}")
-        raise typer.Exit(code=1) from exc
-
-    try:
-        consultas_config = load_consultas(settings.consultas_path)
-    except ConsultasError as exc:
-        console.print(f"[red]consultas.yaml inválido:[/red] {exc}")
-        raise typer.Exit(code=1) from exc
-
     conn = connect(settings.resolved_db_path)
-    agora = _agora()
-
-    # A rodada vem do histórico, não é fixa: `gerar_consultas` rotaciona
-    # `rotacao_paises` por rodada, e com `rodada=0` fixo o template que usa
-    # `sourcecountry:{pais}` consultava o Brasil e mais nada, para sempre.
-    rodada = repo.contar_varreduras(conn)
-    consultas = gerar_consultas(
-        consultas_config, termos_genericos=gazetteer_descoberta.termos_genericos, rodada=rodada
-    )
-    for consulta in consultas:
-        # A chave carrega o `sourcelang:` porque `alvo_fronteira.chave` é UNIQUE e é o
-        # texto da consulta. Sem isso, dois idiomas cujo braço tem o MESMO texto colidem
-        # e só um sobrevive — medido em 2026-08-26: 13 dos 91 braços gerados repetem o
-        # texto entre idiomas (`repeat2:"sindicato" (boicote OR ...)` sai igual em pt e
-        # es, porque "sindicato" é termo genérico nos dois). `gdelt.buscar` monta
-        # exatamente a mesma string final; só mudou onde ela é montada.
-        codigo = sourcelang_para(consulta.idioma)
-        registrar_alvo(
-            conn,
-            tipo="consulta",
-            chave=f"{consulta.texto} sourcelang:{codigo}" if codigo else consulta.texto,
-            modalidade="consulta",
-            idioma=consulta.idioma,
-            criado_em=agora,
-        )
     try:
-        sources = load_sources(settings.sources_path)
-        for f in sources.fontes:
-            if not f.ativa:
-                continue
-            registrar_alvo(
-                conn,
-                tipo="dominio",
-                chave=str(f.url),
-                modalidade="vertical",
-                dominio=dominio_de(str(f.url)),
-                idioma=f.idioma,
-                criado_em=agora,
-            )
-    except RegistryError:
-        pass  # sources.yaml é opcional para a varredura — consultas já bastam para semear
-
-    run_id = repo.iniciar_run(conn, comando="sweep", iniciado_em=agora)
-    try:
-        with Fetcher(user_agent="SyndiTracker/0.1 (varredura; ver .env.example)") as fetcher:
-            resultado = executar_sweep(
-                conn,
-                gazetteer_descoberta=gazetteer_descoberta,
-                fetcher=fetcher,
-                raw_base=settings.raw_data_dir,
-                run_id=run_id,
-                orcamento_fetches=orcamento_fetches,
-                orcamento_llm=orcamento_llm,
-                orcamento_revisao=orcamento_revisao,
-                mediacloud_api_key=settings.mediacloud_api_key,
-                k_alvos=k_alvos,
-                dry_run=dry_run,
-            )
-        repo.finalizar_run(
-            conn,
-            run_id,
-            status="concluido",
-            metricas={
-                "alvos_processados": resultado.alvos_processados,
-                "fetches": resultado.fetches,
-                "candidatos": resultado.candidatos,
-                "passaram_tier0d": resultado.passaram_tier0d,
-                "novos": resultado.novos,
-                "duplicados": resultado.duplicados,
-                "erros": resultado.erros,
-            },
-            concluido_em=_agora(),
+        resultado = stages.rodar_sweep(
+            conn, settings, orcamento_fetches=orcamento_fetches, orcamento_llm=orcamento_llm,
+            orcamento_revisao=orcamento_revisao, k_alvos=k_alvos, dry_run=dry_run,
         )
-    except Exception as exc:  # noqa: BLE001 — run precisa fechar com status de erro
-        repo.finalizar_run(
-            conn, run_id, status="erro", metricas={"erro": str(exc)}, concluido_em=_agora()
-        )
+    except EstagioError as exc:
+        _print_estagio_error(exc)
+        raise typer.Exit(code=1) from exc
+    finally:
         conn.close()
-        raise
-    conn.close()
 
     table = Table(title="sweep")
     table.add_column("Métrica")
@@ -667,13 +575,18 @@ def _process_sort(limit: int | None) -> None:
     taxa = r.taxa_outro
     if taxa is None:
         return
-    if taxa > stages.LIMIAR_CANARIO_OUTRO:
+    if r.canario_disparou:
         console.print(
             f"[yellow]CANÁRIO: {taxa:.0%} dos documentos com ação sindical caíram em "
             f"'outro'[/yellow] (limiar {stages.LIMIAR_CANARIO_OUTRO:.0%}). O Sorter está "
             "mandando para a fila humana mais do que o projeto revisa. Causa provável: "
             "vocabulário do codebook não cobre o que a varredura está trazendo — ver os "
             "clusters de novidade antes de aumentar o volume."
+        )
+    elif r.acao_sindical < stages.MIN_AMOSTRA_CANARIO:
+        console.print(
+            f"[dim]Canário de novidade: {taxa:.0%}, mas só {r.acao_sindical} caso(s) — "
+            f"o alarme precisa de {stages.MIN_AMOSTRA_CANARIO} para significar algo.[/dim]"
         )
     else:
         console.print(f"[dim]Canário de novidade: {taxa:.0%} (limiar "

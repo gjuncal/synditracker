@@ -46,14 +46,25 @@ from synditracker.coding.pra_classifier import (
 )
 from synditracker.concorrencia import chamar_em_paralelo, lotes
 from synditracker.db import repo
+from synditracker.discover.frontier import registrar_alvo
+from synditracker.discover.gdelt import sourcelang_para
+from synditracker.discover.queries import ConsultasError, load_consultas
+from synditracker.discover.queries import gerar as gerar_consultas
+from synditracker.discover.sweep import ResultadoVarredura
+from synditracker.discover.sweep import executar as executar_sweep
 from synditracker.extract.datas import normalizar_data_iso
 from synditracker.extract.spans import localizar
-from synditracker.filter.gazetteer import GazetteerError, load_gazetteer
+from synditracker.filter.gazetteer import (
+    GazetteerError,
+    load_gazetteer,
+    load_gazetteer_descoberta,
+)
 from synditracker.filter.tier0 import CompiledGazetteer
 from synditracker.ingest.fetch import Fetcher
 from synditracker.ingest.tier1_rss import ingest_fonte
 from synditracker.ingest.tier2_listing import ingest_listagem
 from synditracker.ingest.tier3_adapter import ingest_adapter
+from synditracker.ingest.urlnorm import dominio_de
 from synditracker.llm import audit
 from synditracker.llm.audit import calcular_custo_usd
 from synditracker.llm.client import LLMError, LLMResult, extract
@@ -664,6 +675,99 @@ def rodar_tier2(
     )
 
 
+# ═══════════════════════════════ Varredura de descoberta ═══════════════════════════════
+
+
+def rodar_sweep(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    *,
+    orcamento_fetches: int = 2000,
+    orcamento_llm: int = 0,
+    orcamento_revisao: int = 30,
+    k_alvos: int = 50,
+    dry_run: bool = False,
+    progress: ProgressCB = _sem_progresso,
+    cancel: threading.Event = SEM_CANCELAMENTO,
+) -> ResultadoVarredura:
+    """Semeia a fronteira e roda a varredura. Estava inteiro dentro de `cli.py`, o que
+    significava que a UI web só poderia oferecer a varredura reimplementando a semeadura
+    — e duas semeaduras divergem em silêncio, que é exatamente o que este módulo existe
+    para impedir (ver docstring do topo).
+
+    A semeadura tem duas fontes e as duas importam:
+
+    - **consultas** geradas de `consultas.yaml` × termos genéricos do gazetteer, com a
+      rodada vinda do HISTÓRICO (`contar_varreduras`). Com `rodada=0` fixo, o template
+      que usa `sourcecountry:{pais}` consultaria o Brasil e mais nada, para sempre;
+    - **domínios** das fontes ativas de `sources.yaml`, como alvo vertical.
+
+    `sources.yaml` é opcional aqui: consulta sozinha já semeia.
+    """
+    try:
+        gazetteer_descoberta = load_gazetteer_descoberta(settings.gazetteer_descoberta_path)
+    except GazetteerError as exc:
+        raise EstagioError(f"gazetteer_descoberta.yaml inválido: {exc}") from exc
+    try:
+        consultas_config = load_consultas(settings.consultas_path)
+    except ConsultasError as exc:
+        raise EstagioError(f"consultas.yaml inválido: {exc}") from exc
+
+    agora = _agora()
+    rodada = repo.contar_varreduras(conn)
+    consultas = gerar_consultas(
+        consultas_config, termos_genericos=gazetteer_descoberta.termos_genericos, rodada=rodada
+    )
+    progress(0, len(consultas), f"preparando {len(consultas)} consulta(s), rodada {rodada}")
+    for consulta in consultas:
+        # A chave carrega o `sourcelang:` porque `alvo_fronteira.chave` é UNIQUE e é o
+        # texto da consulta: sem isso, dois idiomas cujo braço tem o MESMO texto colidem
+        # e só um sobrevive (medido: 13 de 91 braços repetem o texto entre idiomas).
+        codigo = sourcelang_para(consulta.idioma)
+        registrar_alvo(
+            conn, tipo="consulta",
+            chave=f"{consulta.texto} sourcelang:{codigo}" if codigo else consulta.texto,
+            modalidade="consulta", idioma=consulta.idioma, criado_em=agora,
+        )
+    from synditracker.ingest.registry import RegistryError, load_sources
+
+    try:
+        for f in load_sources(settings.sources_path).fontes:
+            if f.ativa:
+                registrar_alvo(
+                    conn, tipo="dominio", chave=str(f.url), modalidade="vertical",
+                    dominio=dominio_de(str(f.url)), idioma=f.idioma, criado_em=agora,
+                )
+    except RegistryError:
+        pass
+
+    run_id = repo.iniciar_run(conn, comando="sweep", iniciado_em=agora)
+    try:
+        with Fetcher(user_agent="SyndiTracker/0.1 (varredura; ver .env.example)") as fetcher:
+            resultado = executar_sweep(
+                conn, gazetteer_descoberta=gazetteer_descoberta, fetcher=fetcher,
+                raw_base=settings.raw_data_dir, run_id=run_id,
+                orcamento_fetches=orcamento_fetches, orcamento_llm=orcamento_llm,
+                orcamento_revisao=orcamento_revisao,
+                mediacloud_api_key=settings.mediacloud_api_key,
+                k_alvos=k_alvos, dry_run=dry_run, progress=progress, cancel=cancel,
+            )
+        repo.finalizar_run(
+            conn, run_id, status="cancelado" if resultado.cancelada else "concluido",
+            metricas={
+                "alvos_processados": resultado.alvos_processados,
+                "fetches": resultado.fetches, "candidatos": resultado.candidatos,
+                "passaram_tier0d": resultado.passaram_tier0d, "novos": resultado.novos,
+                "duplicados": resultado.duplicados, "erros": resultado.erros,
+            },
+            concluido_em=_agora(),
+        )
+    except Exception as exc:
+        repo.finalizar_run(
+            conn, run_id, status="erro", metricas={"erro": str(exc)}, concluido_em=_agora()
+        )
+        raise
+    return resultado
 # ═══════════════════════════════ Sorter (documentos de varredura) ═══════════════════════════════
 
 
@@ -677,6 +781,16 @@ class ResultadoSort:
     por_rota: dict[str, int] = field(default_factory=dict)
     novidade_sem_descricao: int = 0
     parada: Parada = None
+
+    @property
+    def canario_disparou(self) -> bool:
+        """Taxa acima do limiar E amostra grande o bastante para a taxa significar algo."""
+        taxa = self.taxa_outro
+        return (
+            taxa is not None
+            and self.acao_sindical >= MIN_AMOSTRA_CANARIO
+            and taxa > LIMIAR_CANARIO_OUTRO
+        )
 
     @property
     def taxa_outro(self) -> float | None:
@@ -700,6 +814,14 @@ class ResultadoSort:
 # da metade dos 65% que travaram esta onda. Entre os dois, com folga para a saída de
 # varredura ser mais difícil que o gold.
 LIMIAR_CANARIO_OUTRO = 0.25
+
+# Abaixo disto o canário NÃO dispara, por mais alta que a taxa fique. Medido na primeira
+# varredura disparada pela UI (2026-08-27): 1 documento era ação sindical e caiu em
+# `outro`, o que deu "100%" e um alerta assustador sobre uma amostra de UM. Canário que
+# grita com n=1 é canário que o usuário aprende a ignorar — e aí ele não serve para nada
+# quando a taxa subir de verdade. A taxa continua sendo calculada e exibida; o que o
+# mínimo governa é o ALARME.
+MIN_AMOSTRA_CANARIO = 5
 
 
 
