@@ -64,6 +64,18 @@ def aplicar(cal: Calibracao, bruta: float) -> float:
     return float(np.interp(bruta, np.array(cal.xs), np.array(cal.ys)))
 
 
+def aplicar_ou_descontar(cal: Calibracao | None, bruta: float) -> float:
+    """Ponto único de decisão entre confiança calibrada e teto conservador.
+
+    Existe para que o estágio não tenha que escolher entre `aplicar` e
+    `aplicar_sem_calibracao` num `if` espalhado — a regra "sem calibração treinada,
+    desconta" é do módulo de calibração, não de quem roteia. Enquanto não houver
+    `MIN_PARES_CALIBRACAO` ratificações, o comportamento é bit-a-bit o de antes."""
+    if cal is None:
+        return aplicar_sem_calibracao(bruta)
+    return aplicar(cal, bruta)
+
+
 def aplicar_sem_calibracao(bruta: float) -> float:
     """Antes de MIN_PARES_CALIBRACAO existir: desconto conservador — "alta confiança"
     não deve rotear automaticamente para `proposto` sem que ninguém tenha medido nada."""

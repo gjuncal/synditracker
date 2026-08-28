@@ -903,20 +903,27 @@ def inserir_codificacao(
     modo: str | None = None,
     subdimensao: str | None = None,
     confianca: float | None = None,
+    nota: str | None = None,
 ) -> int:
     """Camadas A/B ancoram em `evento_id`; Camada C ancora em `campanha_id`
     (CHECK constraint do 001_init.sql — violar isso levanta sqlite3.IntegrityError).
 
     `subdimensao` é o refinamento opcional da Camada B decidido no M0 (granularidade
     híbrida — ver codebook.yaml `confiabilidade.granularidade`): sempre None fora da
-    Camada B; dentro dela, None quando o texto não permite a precisão."""
+    Camada B; dentro dela, None quando o texto não permite a precisão.
+
+    `nota` é o PORQUÊ da codificação, escrito pelo revisor (migração 007). Fica None
+    para codificação de pipeline — o modelo já registra a evidência dele em
+    `codificacao_span`, e uma justificativa gerada por LLM em campo de nota humana
+    embaralharia as duas proveniências, que é justamente o que a decisão travada nº 4
+    (`Codificacao` como tabela) existe para manter separado."""
     cursor = conn.execute(
         """
         INSERT INTO codificacao
           (evento_id, campanha_id, camada, valor, modo, subdimensao, codificador_id,
-           confianca, codebook_versao, criado_em)
+           confianca, codebook_versao, criado_em, nota)
         VALUES (:evento_id, :campanha_id, :camada, :valor, :modo, :subdimensao,
-                :codificador_id, :confianca, :codebook_versao, :criado_em)
+                :codificador_id, :confianca, :codebook_versao, :criado_em, :nota)
         """,
         {
             "evento_id": evento_id,
@@ -929,6 +936,7 @@ def inserir_codificacao(
             "confianca": confianca,
             "codebook_versao": codebook_versao,
             "criado_em": criado_em,
+            "nota": nota,
         },
     )
     assert cursor.lastrowid is not None
@@ -977,6 +985,7 @@ class CodificacaoDB:
     confianca: float | None
     codebook_versao: str
     criado_em: str
+    nota: str | None
     spans: tuple[SpanDB, ...]
 
 
@@ -985,7 +994,7 @@ def _codificacoes(
 ) -> list[CodificacaoDB]:
     sql = (
         "SELECT c.id, c.camada, c.valor, c.modo, c.subdimensao, c.codificador_id, "
-        "cd.tipo AS codificador_tipo, c.confianca, c.codebook_versao, c.criado_em "
+        "cd.tipo AS codificador_tipo, c.confianca, c.codebook_versao, c.criado_em, c.nota "
         "FROM codificacao c JOIN codificador cd ON cd.id = c.codificador_id "
         f"WHERE c.{coluna} = ?"  # noqa: S608 — coluna é constante interna, não input do usuário
     )
@@ -1014,6 +1023,7 @@ def _codificacoes(
                 confianca=row["confianca"],
                 codebook_versao=row["codebook_versao"],
                 criado_em=row["criado_em"],
+                nota=row["nota"],
                 spans=tuple(
                     SpanDB(
                         documento_id=s["documento_id"],
@@ -1769,3 +1779,115 @@ def matriz_codificacoes(
         por_codificador = resultado.setdefault(row["unidade_id"], {})
         por_codificador.setdefault(row["codificador_id"], []).append(row["valor"])
     return resultado
+
+
+# ═══════════════════════════════════ Calibração ═══════════════════════════════════
+# Passo 2 do laço de aprendizado: transformar ratificação humana em confiança calibrada.
+# `sort/calibration.py` existe desde o M2.7 sem nada que o alimentasse — estas três
+# funções são a ponte entre `codificacao` (o que o revisor decidiu) e o roteamento.
+
+
+def pares_calibracao_repertorio(conn: sqlite3.Connection) -> list[tuple[float, bool]]:
+    """Pares `(confiança crua, o modelo acertou?)` para calibrar a confiança de categoria.
+
+    A fonte é `codificacao`, NÃO `evento.tipo_repertorio` — e essa escolha é o que faz a
+    função existir. `ratificar_evento` SOBRESCREVE `evento.tipo_repertorio` com o rótulo
+    corrigido, então a proposta original do modelo já não está lá; ela sobrevive na linha
+    de `codificacao` do codificador `llm`, que é exatamente o efeito da decisão travada
+    nº 4 ("`Codificacao` é tabela, não coluna"). Como bônus, o mesmo SQL serve ao caminho
+    de rotina (Tier 2) e ao de descoberta (Sorter), que gravam na mesma tabela.
+
+    Só eventos `ratificado`. Um evento `rejeitado` significa "isto não é um evento
+    válido" — comparar o rótulo de categoria nele mediria concordância sobre uma
+    pergunta que o revisor respondeu "nenhuma das anteriores".
+
+    `ROW_NUMBER` para pegar a ÚLTIMA codificação de cada lado: um evento pode ter várias
+    (recodificação, dois codificadores, reprocessamento). Sem isso o join multiplicaria
+    as combinações e um evento recodificado três vezes pesaria nove na calibração.
+    """
+    rows = conn.execute(
+        """
+        WITH ultima_llm AS (
+          SELECT c.evento_id, c.valor, c.confianca,
+                 ROW_NUMBER() OVER (
+                   PARTITION BY c.evento_id ORDER BY c.criado_em DESC, c.id DESC
+                 ) AS n
+          FROM codificacao c JOIN codificador cd ON cd.id = c.codificador_id
+          WHERE c.camada = 'A' AND cd.tipo = 'llm' AND c.confianca IS NOT NULL
+        ),
+        ultima_humana AS (
+          SELECT c.evento_id, c.valor,
+                 ROW_NUMBER() OVER (
+                   PARTITION BY c.evento_id ORDER BY c.criado_em DESC, c.id DESC
+                 ) AS n
+          FROM codificacao c JOIN codificador cd ON cd.id = c.codificador_id
+          WHERE c.camada = 'A' AND cd.tipo = 'humano'
+        )
+        SELECT l.confianca AS confianca, (l.valor = h.valor) AS acertou
+        FROM evento e
+        JOIN ultima_llm    l ON l.evento_id = e.id AND l.n = 1
+        JOIN ultima_humana h ON h.evento_id = e.id AND h.n = 1
+        WHERE e.status_verificacao = 'ratificado'
+        ORDER BY e.id
+        """
+    ).fetchall()
+    return [(float(row["confianca"]), bool(row["acertou"])) for row in rows]
+
+
+def salvar_calibracao(
+    conn: sqlite3.Connection,
+    *,
+    alvo: str,
+    xs: list[float],
+    ys: list[float],
+    n_treino: int,
+    ece: float,
+    treinada_em: str,
+) -> None:
+    """Uma linha por alvo; retreinar substitui. A calibração é derivada de `codificacao`
+    e sempre reconstruível, então não há histórico a preservar aqui — o que precisa ser
+    auditável é `n_treino`/`ece`, que vão gravados junto."""
+    conn.execute(
+        """
+        INSERT INTO calibracao (alvo, xs, ys, n_treino, ece, treinada_em)
+        VALUES (:alvo, :xs, :ys, :n_treino, :ece, :treinada_em)
+        ON CONFLICT (alvo) DO UPDATE SET
+          xs = excluded.xs, ys = excluded.ys, n_treino = excluded.n_treino,
+          ece = excluded.ece, treinada_em = excluded.treinada_em
+        """,
+        {
+            "alvo": alvo,
+            "xs": json.dumps(xs),
+            "ys": json.dumps(ys),
+            "n_treino": n_treino,
+            "ece": ece,
+            "treinada_em": treinada_em,
+        },
+    )
+
+
+@dataclass(frozen=True)
+class CalibracaoDB:
+    alvo: str
+    xs: tuple[float, ...]
+    ys: tuple[float, ...]
+    n_treino: int
+    ece: float
+    treinada_em: str
+
+
+def carregar_calibracao(conn: sqlite3.Connection, alvo: str) -> CalibracaoDB | None:
+    row = conn.execute(
+        "SELECT alvo, xs, ys, n_treino, ece, treinada_em FROM calibracao WHERE alvo = ?",
+        (alvo,),
+    ).fetchone()
+    if row is None:
+        return None
+    return CalibracaoDB(
+        alvo=row["alvo"],
+        xs=tuple(float(v) for v in json.loads(row["xs"])),
+        ys=tuple(float(v) for v in json.loads(row["ys"])),
+        n_treino=row["n_treino"],
+        ece=row["ece"],
+        treinada_em=row["treinada_em"],
+    )

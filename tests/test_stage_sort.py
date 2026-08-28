@@ -31,9 +31,11 @@ from pathlib import Path
 import httpx
 import pytest
 
+from synditracker.coding.codebook import load_codebook
 from synditracker.db import repo
 from synditracker.jobs import stages
 from synditracker.settings import Settings, get_settings
+from synditracker.sort.classifier import versao_prompt
 from synditracker.sort.router import rotear
 
 
@@ -361,3 +363,112 @@ class TestAlvoPolimorfico:
             migrated_conn, settings, respx_mock, monkeypatch, {"tipo": "setor"}
         )
         assert row["tipo"] == "nenhum"
+
+
+class TestInstrumentoECalibracao:
+    """Passos 0 e 2 do laço de aprendizado, vistos de dentro do estágio que os consome."""
+
+    def test_llm_call_registra_o_hash_do_instrumento_e_nao_o_nome_do_arquivo(
+        self, migrated_conn: sqlite3.Connection, settings: Settings, respx_mock: object,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Antes, `prompt_versao` era `"sorter.jinja"` — constante enquanto o prompt
+        mudava por baixo (as categorias do codebook entram no prefixo). O `eval` então
+        comparava números produzidos por réguas diferentes sem nada apontar a troca."""
+        monkeypatch.setattr(settings, "openrouter_api_key", "k")
+        fonte_id = _fonte(migrated_conn)
+        _documento(migrated_conn, fonte_id, 1, varredura_id=_varredura(migrated_conn))
+        respx_mock.post("https://openrouter.ai/api/v1/chat/completions").mock(
+            return_value=_resposta()
+        )
+
+        stages.rodar_sort(migrated_conn, settings)
+
+        gravada = migrated_conn.execute("SELECT prompt_versao FROM llm_call").fetchone()[0]
+        assert gravada != "sorter.jinja"
+        assert gravada.startswith("sorter.jinja@")
+        codebook = load_codebook(settings.codebook_path)
+        assert gravada == versao_prompt(
+            codebook=codebook, prompts_dir=settings.prompts_dir, prompt_nome="sorter.jinja"
+        )
+
+    def test_sem_calibracao_treinada_mantem_o_teto_conservador(
+        self, migrated_conn: sqlite3.Connection, settings: Settings, respx_mock: object,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Qualquer banco que nunca rodou `synditracker calibrar` se comporta exatamente
+        como antes deste passo."""
+        monkeypatch.setattr(settings, "openrouter_api_key", "k")
+        fonte_id = _fonte(migrated_conn)
+        _documento(migrated_conn, fonte_id, 1, varredura_id=_varredura(migrated_conn))
+        respx_mock.post("https://openrouter.ai/api/v1/chat/completions").mock(
+            return_value=_resposta()
+        )
+
+        stages.rodar_sort(migrated_conn, settings)
+
+        evento = migrated_conn.execute(
+            "SELECT confianca_crua, confianca_calibrada FROM evento"
+        ).fetchone()
+        # 0,8 está abaixo do teto de 0,85, então passa intacta — é o comportamento antigo.
+        assert evento["confianca_crua"] == 0.8
+        assert evento["confianca_calibrada"] == pytest.approx(0.8)
+
+    def test_calibracao_treinada_muda_a_confianca_e_a_rota(
+        self, migrated_conn: sqlite3.Connection, settings: Settings, respx_mock: object,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """O ponto do passo 2: a ratificação humana passa a mexer no ROTEAMENTO, que é
+        o que gasta o recurso escasso do projeto (decisão travada nº 8).
+
+        A isotônica abaixo diz "quando o modelo se diz 80% confiante, ele acerta 32% das
+        vezes" — evidência que só existe porque alguém ratificou. Com ela, o evento cai
+        abaixo do limiar baixo e vai para revisão em vez de `proposto`."""
+        monkeypatch.setattr(settings, "openrouter_api_key", "k")
+        repo.salvar_calibracao(
+            migrated_conn, alvo=stages.ALVO_CALIBRACAO_REPERTORIO,
+            xs=[0.0, 1.0], ys=[0.0, 0.4], n_treino=200, ece=0.03,
+            treinada_em="2026-08-27T00:00:00Z",
+        )
+        fonte_id = _fonte(migrated_conn)
+        _documento(migrated_conn, fonte_id, 1, varredura_id=_varredura(migrated_conn))
+        respx_mock.post("https://openrouter.ai/api/v1/chat/completions").mock(
+            return_value=_resposta()
+        )
+
+        stages.rodar_sort(migrated_conn, settings)
+
+        evento = migrated_conn.execute(
+            "SELECT confianca_crua, confianca_calibrada, rota FROM evento"
+        ).fetchone()
+        assert evento["confianca_crua"] == 0.8
+        assert evento["confianca_calibrada"] == pytest.approx(0.32)
+        assert evento["rota"] == "humano"
+
+    def test_calibracao_carregada_uma_vez_vale_para_o_lote_inteiro(
+        self, migrated_conn: sqlite3.Connection, settings: Settings, respx_mock: object,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Uma calibração que mudasse no meio da execução tornaria as rotas da primeira
+        metade incomparáveis com as da segunda, sem nada no banco registrando a troca."""
+        monkeypatch.setattr(settings, "openrouter_api_key", "k")
+        repo.salvar_calibracao(
+            migrated_conn, alvo=stages.ALVO_CALIBRACAO_REPERTORIO,
+            xs=[0.0, 1.0], ys=[0.0, 0.4], n_treino=200, ece=0.03,
+            treinada_em="2026-08-27T00:00:00Z",
+        )
+        fonte_id = _fonte(migrated_conn)
+        varredura_id = _varredura(migrated_conn)
+        for n in (1, 2, 3):
+            _documento(migrated_conn, fonte_id, n, varredura_id=varredura_id)
+        respx_mock.post("https://openrouter.ai/api/v1/chat/completions").mock(
+            return_value=_resposta()
+        )
+
+        stages.rodar_sort(migrated_conn, settings)
+
+        calibradas = [
+            row["confianca_calibrada"]
+            for row in migrated_conn.execute("SELECT confianca_calibrada FROM evento")
+        ]
+        assert calibradas == [pytest.approx(0.32)] * 3

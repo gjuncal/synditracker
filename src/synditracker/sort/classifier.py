@@ -12,6 +12,7 @@ from pathlib import Path
 
 from synditracker.coding.codebook import Codebook
 from synditracker.llm.client import LLMResult, extract
+from synditracker.llm.prompts import versao
 from synditracker.llm.router import TierAlvo
 from synditracker.sort.schemas import AcaoClassificada, construir_schema
 
@@ -23,6 +24,18 @@ def categorias_para_prompt(codebook: Codebook) -> list[dict[str, str]]:
         {"id": c.id, "rotulo_pt": c.rotulo_pt, "definicao": c.definicao}
         for c in codebook.camada_a
     ]
+
+
+def versao_prompt(*, codebook: Codebook, prompts_dir: Path, prompt_nome: str) -> str:
+    """Identidade do instrumento deste tier — o que vai para `llm_call.prompt_versao`.
+
+    `categorias` é a parte ESTÁVEL do contexto: ela vem do codebook, é a mesma para
+    todo documento da execução, e é o que muda quando alguém edita uma definição de
+    categoria. `idioma`/`titulo`/`texto` ficam de fora porque são o documento sob
+    análise — incluí-los daria uma versão por documento, que não identifica instrumento
+    nenhum. Quem sabe fazer essa separação é este módulo, que monta o contexto; por
+    isso a função mora aqui e não em `llm/prompts.py`."""
+    return versao(prompts_dir, prompt_nome, {"categorias": categorias_para_prompt(codebook)})
 
 
 def classificar(

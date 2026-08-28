@@ -26,7 +26,7 @@
             {% if doc.url_canonica %} · <a href="{{ doc.url_canonica }}" target="_blank" rel="noopener">fonte ↗</a>{% endif %}
           </div>
           <h3>{{ doc.titulo or "(sem título)" }}</h3>
-          <div class="doc-text">{{ texto_renderizado[doc.id] }}</div>
+          <div class="doc-text" data-documento-id="{{ doc.id }}">{{ texto_renderizado[doc.id] }}</div>
         </div>
         {% endfor %}
         {% if not documentos %}
@@ -38,7 +38,7 @@
     <div>
       <div class="card">
         <h3>Camada A — repertório</h3>
-        <form method="post" action="/eventos/{{ evento.id }}/ratificar">
+        <form method="post" action="/eventos/{{ evento.id }}/ratificar" id="form-ratificar">
           <div class="field">
             <label for="tipo_repertorio">Tipo de ação</label>
             <select name="tipo_repertorio" id="tipo_repertorio">
@@ -46,6 +46,18 @@
               <option value="{{ item.id }}" {{ "selected" if item.id == sugestao_tipo }}>{{ item.rotulo_pt }}</option>
               {% endfor %}
             </select>
+          </div>
+          <div class="field">
+            <label for="nota">Por quê? <span class="ajuda">opcional — a regra do codebook que você aplicou, sobretudo quando estiver corrigindo a proposta da máquina</span></label>
+            <textarea name="nota" id="nota" rows="3" placeholder="ex.: não é coalizão — o texto só nomeia ONGs, nenhum sindicato"></textarea>
+          </div>
+          <div class="field">
+            <label>Evidência <span class="ajuda">selecione um trecho no texto ao lado</span></label>
+            <p id="evidencia-preview" class="empty-note"></p>
+            <input type="hidden" name="span_documento_id" />
+            <input type="hidden" name="span_inicio" />
+            <input type="hidden" name="span_fim" />
+            <button type="button" id="evidencia-limpar" class="btn-ghost" hidden>limpar seleção</button>
           </div>
           <div class="field-row">
             <button type="submit" name="acao" value="ratificar" class="btn-primary">Ratificar</button>
@@ -62,6 +74,7 @@
               {{ c.codificador_id }}{% if c.confianca is not none %} · {{ "%.0f"|format(c.confianca * 100) }}%{% endif %}
             </span>
           </div>
+          {% if c.nota %}<p class="cod-nota">{{ c.nota }}</p>{% endif %}
           {% endfor %}
         </div>
         {% endif %}
@@ -106,4 +119,64 @@
       </div>
     </div>
   </div>
+  <script>
+  // Captura de evidência: o revisor seleciona um trecho no texto do documento e os
+  // offsets vão junto da ratificação (passo 1 do laço de aprendizado).
+  //
+  // Por que dá para contar offset sobre o DOM: `_render_spans` só insere <mark>, que é
+  // inline e não muda texto. Logo `Range.toString()` a partir do início do container é
+  // idêntico ao offset no `documento.texto` do banco. Se aquela função passar a inserir
+  // qualquer coisa que altere o texto, esta conta quebra junto — e o servidor recorta a
+  // citação dos próprios offsets, então o erro aparece na citação, não em silêncio.
+  (function () {
+    var form = document.getElementById('form-ratificar');
+    if (!form) return;
+    var campoDoc = form.querySelector('[name="span_documento_id"]');
+    var campoIni = form.querySelector('[name="span_inicio"]');
+    var campoFim = form.querySelector('[name="span_fim"]');
+    var preview = document.getElementById('evidencia-preview');
+    var limpador = document.getElementById('evidencia-limpar');
+
+    function offsetNoContainer(container, no, deslocamento) {
+      var r = document.createRange();
+      r.selectNodeContents(container);
+      r.setEnd(no, deslocamento);
+      return r.toString().length;
+    }
+
+    function limpar() {
+      campoDoc.value = campoIni.value = campoFim.value = '';
+      preview.textContent = 'Nenhum trecho selecionado.';
+      preview.classList.add('empty-note');
+      limpador.hidden = true;
+    }
+
+    document.addEventListener('mouseup', function () {
+      var sel = window.getSelection();
+      if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
+      var range = sel.getRangeAt(0);
+      var no = range.startContainer;
+      var el = no.nodeType === Node.TEXT_NODE ? no.parentElement : no;
+      var container = el ? el.closest('.doc-text') : null;
+      // Seleção que começa num documento e termina noutro não tem offset único —
+      // ignorar é mais honesto que gravar metade dela.
+      if (!container || !container.contains(range.endContainer)) return;
+
+      var ini = offsetNoContainer(container, range.startContainer, range.startOffset);
+      var fim = offsetNoContainer(container, range.endContainer, range.endOffset);
+      if (fim <= ini) return;
+
+      campoDoc.value = container.dataset.documentoId;
+      campoIni.value = ini;
+      campoFim.value = fim;
+      var trecho = sel.toString().trim();
+      preview.textContent = '«' + (trecho.length > 180 ? trecho.slice(0, 180) + '…' : trecho) + '»';
+      preview.classList.remove('empty-note');
+      limpador.hidden = false;
+    });
+
+    limpador.addEventListener('click', limpar);
+    limpar();
+  })();
+  </script>
 {% endblock %}

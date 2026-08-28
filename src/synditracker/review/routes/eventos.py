@@ -88,14 +88,58 @@ def evento_detalhe(
     return get_templates(request).TemplateResponse(request, "evento.html", ctx)
 
 
+def _span_da_ratificacao(
+    conn: sqlite3.Connection,
+    evento_id: int,
+    *,
+    documento_id: int | None,
+    inicio: int | None,
+    fim: int | None,
+) -> tuple[int, int, int, str] | None:
+    """Valida a evidência selecionada na tela e devolve `(doc_id, inicio, fim, citação)`.
+
+    Três checagens, e nenhuma é cerimônia — este endpoint é alcançável por POST direto,
+    e um span inválido corrompe silenciosamente a evidência de uma codificação:
+
+    1. o documento tem que pertencer a ESTE evento (senão dá para ancorar a
+       justificativa de um evento no texto de outro);
+    2. os offsets têm que cair dentro do texto — o navegador conta sobre o
+       `textContent`, que é igual ao texto cru porque `_render_spans` só insere
+       `<mark>`, mas o texto pode ter mudado entre o carregamento da página e o POST;
+    3. a citação é recortada AQUI, do texto do banco, nunca aceita do formulário — é o
+       que garante que a citação gravada é mesmo o que está nos offsets gravados.
+    """
+    if documento_id is None or inicio is None or fim is None:
+        return None
+    documentos = repo.documentos_de_evento(conn, evento_id)
+    doc = next((d for d in documentos if d.id == documento_id), None)
+    if doc is None:
+        return None
+    texto = doc.texto or ""
+    if not (0 <= inicio < fim <= len(texto)):
+        return None
+    return documento_id, inicio, fim, texto[inicio:fim]
+
+
 @router.post("/eventos/{evento_id}/ratificar")
 def evento_ratificar(
     request: Request,
     evento_id: int,
     acao: str = Form(...),
     tipo_repertorio: str = Form(...),
+    nota: str = Form(""),
+    span_documento_id: int | None = Form(None),
+    span_inicio: int | None = Form(None),
+    span_fim: int | None = Form(None),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> RedirectResponse:
+    """`nota` e o span são o passo 1 do laço de aprendizado: sem eles a ratificação
+    grava só `(texto → rótulo)`, e o que ensina — a um segundo codificador ou, mais
+    adiante, a um bloco de exemplos — é a REGRA aplicada ("corrigi para
+    campanha_denuncia porque nenhum sindicato é nomeado, só ONGs"). Os dois são
+    opcionais de propósito: exigir justificativa em toda ratificação encareceria o
+    recurso escasso do projeto (decisão travada nº 8) para ganhar campo preenchido no
+    grito."""
     if repo.obter_evento(conn, evento_id) is None:
         raise HTTPException(status_code=404, detail="Evento não encontrado")
     status_novo = "ratificado" if acao == "ratificar" else "rejeitado"
@@ -103,7 +147,10 @@ def evento_ratificar(
 
     codebook = request.app.state.codebook
     codificador_id = request.app.state.codificador_id
-    repo.inserir_codificacao(
+    # `.strip() or None`: NULL distingue "não justificou" de "abriu o campo e não
+    # escreveu nada" — sem isso a métrica de quantas correções têm justificativa conta
+    # string vazia como justificativa.
+    codificacao_id = repo.inserir_codificacao(
         conn,
         evento_id=evento_id,
         camada="A",
@@ -111,7 +158,17 @@ def evento_ratificar(
         codificador_id=codificador_id,
         codebook_versao=codebook.versao,
         criado_em=agora(),
+        nota=nota.strip() or None,
     )
+    span = _span_da_ratificacao(
+        conn, evento_id, documento_id=span_documento_id, inicio=span_inicio, fim=span_fim
+    )
+    if span is not None:
+        doc_id, inicio, fim, citacao = span
+        repo.inserir_codificacao_span(
+            conn, codificacao_id, documento_id=doc_id, span_inicio=inicio,
+            span_fim=fim, citacao=citacao,
+        )
     return RedirectResponse(url="/fila", status_code=303)
 
 

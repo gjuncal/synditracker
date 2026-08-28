@@ -24,6 +24,7 @@ from pydantic import BaseModel
 from synditracker.coding.codebook import Codebook
 from synditracker.coding.pra_schemas import construir_schema_camada_b, construir_schema_camada_c
 from synditracker.llm.client import LLMResult, extract
+from synditracker.llm.prompts import versao
 from synditracker.llm.router import TierAlvo
 
 
@@ -67,6 +68,17 @@ def capacidades_para_prompt(codebook: Codebook) -> list[dict[str, object]]:
         }
         for c in codebook.camada_c.capacidades
     ]
+
+
+def versao_prompt_camada_b(*, codebook: Codebook, prompts_dir: Path, prompt_nome: str) -> str:
+    """Ver `sort/classifier.py::versao_prompt` — mesma separação, estável = `recursos`
+    (taxonomia PRA do codebook), variável = o evento sob codificação."""
+    return versao(prompts_dir, prompt_nome, {"recursos": recursos_para_prompt(codebook)})
+
+
+def versao_prompt_camada_c(*, codebook: Codebook, prompts_dir: Path, prompt_nome: str) -> str:
+    """Estável = `capacidades`; variável = a campanha sob codificação."""
+    return versao(prompts_dir, prompt_nome, {"capacidades": capacidades_para_prompt(codebook)})
 
 
 def classificar_camada_b(

@@ -34,7 +34,7 @@ htmlcov/
 /IMPLEMENTACAO_DESCOBERTA.md
 /MELHORIAS_DESCOBERTA.md
 
-# Artefatos locais do Claude Code — `launch.json` É rastreado (define como subir a
-# UI), o resto é ruído de máquina.
-.claude/worktrees/
-.claude/*.bak-*
+# Artefatos locais do Claude Code — ferramenta de desenvolvimento, não faz parte
+# da aplicação entregue. `launch.json` era rastreado (definia como subir a UI) e
+# saiu do controle de versão junto com o resto.
+.claude/

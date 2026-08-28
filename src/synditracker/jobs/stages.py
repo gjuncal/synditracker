@@ -43,6 +43,8 @@ from synditracker.coding.pra_classifier import (
     ResultadoCamadaCProtocol,
     classificar_camada_b,
     classificar_camada_c,
+    versao_prompt_camada_b,
+    versao_prompt_camada_c,
 )
 from synditracker.concorrencia import chamar_em_paralelo, lotes
 from synditracker.db import repo
@@ -69,14 +71,15 @@ from synditracker.llm import audit
 from synditracker.llm.audit import calcular_custo_usd
 from synditracker.llm.client import LLMError, LLMResult, extract
 from synditracker.llm.prompts import PromptError
+from synditracker.llm.prompts import versao as versao_prompt_simples
 from synditracker.llm.router import RouterError, load_tiers, resolver_tier
 from synditracker.llm.schemas import ExtracaoEvento, TriagemResultado
 from synditracker.models import Nivel, PlanoDeColeta
 from synditracker.resolve.blocking import DataDeEventoInvalida, chave_bloco
 from synditracker.resolve.entities import resolver_empresa, resolver_organizacao
 from synditracker.settings import Settings
-from synditracker.sort.calibration import aplicar_sem_calibracao
-from synditracker.sort.classifier import classificar
+from synditracker.sort.calibration import Calibracao, aplicar_ou_descontar
+from synditracker.sort.classifier import classificar, versao_prompt
 from synditracker.sort.router import rotear
 from synditracker.sort.schemas import AcaoClassificada, AlvoExtraido
 
@@ -384,6 +387,10 @@ def rodar_tier1(
     run_id = repo.iniciar_run(
         conn, comando=f"process --stage tier1 (limit={limit})", iniciado_em=_agora()
     )
+    # Uma vez por execução, não por documento: a versão identifica o INSTRUMENTO, que
+    # é constante ao longo do laço. Contexto estável vazio — no Tier 1 todo o contexto
+    # (`idioma`/`titulo`/`texto`) é o documento, então a versão é o hash do template.
+    prompt_versao = versao_prompt_simples(settings.prompts_dir, tier1.prompt)
 
     gasto_inicial = repo.gasto_mes_atual(conn) if orcamento_mensal_usd is not None else 0.0
     gasto_stage = 0.0
@@ -423,7 +430,7 @@ def rodar_tier1(
                 falha += 1
                 audit.registrar(
                     conn, run_id=run_id, tier=1, provider=tier1.provider, model=tier1.model,
-                    prompt_versao=tier1.prompt, documento_id=doc.id, tokens_in=None,
+                    prompt_versao=prompt_versao, documento_id=doc.id, tokens_in=None,
                     tokens_cache_read=None, tokens_out=None,
                     precos=tier1.preco_usd_por_milhao,
                     json_valido=False, latencia_ms=None, criado_em=agora,
@@ -439,7 +446,7 @@ def rodar_tier1(
             )
             audit.registrar(
                 conn, run_id=run_id, tier=1, provider=resultado.provider, model=resultado.model,
-                prompt_versao=tier1.prompt, documento_id=doc.id, tokens_in=resultado.tokens_in,
+                prompt_versao=prompt_versao, documento_id=doc.id, tokens_in=resultado.tokens_in,
                 tokens_cache_read=resultado.tokens_cache_read, tokens_out=resultado.tokens_out,
                 precos=tier1.preco_usd_por_milhao, json_valido=True,
                 latencia_ms=resultado.latencia_ms, criado_em=agora,
@@ -519,6 +526,7 @@ def rodar_tier2(
                 continue
             store.add(aberto.evento_id, aberto.vetor, bloco=chave)
 
+    prompt_versao = versao_prompt_simples(settings.prompts_dir, tier2.prompt)
     gasto_inicial = repo.gasto_mes_atual(conn) if orcamento_mensal_usd is not None else 0.0
     gasto_stage = 0.0
     novos = 0
@@ -563,7 +571,7 @@ def rodar_tier2(
                 falha += 1
                 audit.registrar(
                     conn, run_id=run_id, tier=2, provider=tier2.provider, model=tier2.model,
-                    prompt_versao=tier2.prompt, documento_id=doc.id, tokens_in=None,
+                    prompt_versao=prompt_versao, documento_id=doc.id, tokens_in=None,
                     tokens_cache_read=None, tokens_out=None,
                     precos=tier2.preco_usd_por_milhao,
                     json_valido=False, latencia_ms=None, criado_em=agora,
@@ -575,7 +583,7 @@ def rodar_tier2(
             extracao = resultado.dado
             audit.registrar(
                 conn, run_id=run_id, tier=2, provider=resultado.provider, model=resultado.model,
-                prompt_versao=tier2.prompt, documento_id=doc.id, tokens_in=resultado.tokens_in,
+                prompt_versao=prompt_versao, documento_id=doc.id, tokens_in=resultado.tokens_in,
                 tokens_cache_read=resultado.tokens_cache_read, tokens_out=resultado.tokens_out,
                 precos=tier2.preco_usd_por_milhao, json_valido=True,
                 latencia_ms=resultado.latencia_ms, criado_em=agora,
@@ -770,6 +778,26 @@ def rodar_sweep(
     return resultado
 # ═══════════════════════════════ Sorter (documentos de varredura) ═══════════════════════════════
 
+# Nome do alvo de calibração da confiança de CATEGORIA (`repertorio_confianca`), que é a
+# única confiança que o roteamento consome — `e_acao_sindical` entra em `rotear` como
+# booleano, sem confiança, então não há o que calibrar nele. Constante compartilhada
+# entre o estágio e o comando `calibrar` para as duas pontas não divergirem por typo.
+ALVO_CALIBRACAO_REPERTORIO = "repertorio"
+
+
+def _calibracao_repertorio(conn: sqlite3.Connection) -> Calibracao | None:
+    """Traduz a linha de `calibracao` para o dataclass puro de `sort/calibration.py`.
+
+    Devolve None quando ninguém treinou ainda — e é isso que mantém o comportamento
+    idêntico ao de antes deste passo (teto conservador de 0,85) em qualquer banco que
+    não tenha rodado `synditracker calibrar`."""
+    linha = repo.carregar_calibracao(conn, ALVO_CALIBRACAO_REPERTORIO)
+    if linha is None:
+        return None
+    return Calibracao(
+        alvo=linha.alvo, xs=linha.xs, ys=linha.ys, n_treino=linha.n_treino, ece=linha.ece
+    )
+
 
 @dataclass
 class ResultadoSort:
@@ -892,6 +920,17 @@ def rodar_sort(
     repo.upsert_codificador(
         conn, id=codificador_id, tipo="llm", rotulo=f"{tier4.provider}/{tier4.model}"
     )
+    # Aqui o contexto estável NÃO é vazio: a taxonomia inteira do codebook entra no
+    # prefixo do prompt do Sorter (tiers.yaml, tier 4). Editar a definição de uma
+    # categoria muda o classificador sem tocar no .jinja — é exatamente o caso que o
+    # nome do arquivo não capturava.
+    prompt_versao = versao_prompt(
+        codebook=codebook, prompts_dir=settings.prompts_dir, prompt_nome=tier4.prompt
+    )
+    # Carregada UMA vez por execução, não por documento: uma calibração que mudasse no
+    # meio da varredura tornaria as rotas da primeira metade incomparáveis com as da
+    # segunda, sem nada no banco registrando a troca.
+    calibracao = _calibracao_repertorio(conn)
 
     gasto_inicial = repo.gasto_mes_atual(conn) if orcamento_mensal_usd is not None else 0.0
     gasto_stage = 0.0
@@ -933,7 +972,7 @@ def rodar_sort(
                 falha += 1
                 audit.registrar(
                     conn, run_id=run_id, tier=4, provider=tier4.provider, model=tier4.model,
-                    prompt_versao=tier4.prompt, documento_id=doc.id, tokens_in=None,
+                    prompt_versao=prompt_versao, documento_id=doc.id, tokens_in=None,
                     tokens_cache_read=None, tokens_out=None,
                     precos=tier4.preco_usd_por_milhao,
                     json_valido=False, latencia_ms=None, criado_em=agora,
@@ -945,7 +984,7 @@ def rodar_sort(
 
             audit.registrar(
                 conn, run_id=run_id, tier=4, provider=resultado.provider,
-                model=resultado.model, prompt_versao=tier4.prompt, documento_id=doc.id,
+                model=resultado.model, prompt_versao=prompt_versao, documento_id=doc.id,
                 tokens_in=resultado.tokens_in,
                 tokens_cache_read=resultado.tokens_cache_read,
                 tokens_out=resultado.tokens_out, precos=tier4.preco_usd_por_milhao,
@@ -965,13 +1004,13 @@ def rodar_sort(
             rota = rotear(
                 e_acao_sindical=acao.e_acao_sindical,
                 repertorio=acao.repertorio,
-                # `aplicar_sem_calibracao` NÃO é a identidade: é um teto conservador
-                # (`min(bruta, 0.85)`). Sem calibração treinada, "confiança 1.0" do
-                # modelo não pode virar roteamento automático — verificado ao vivo, o
-                # primeiro evento real veio com crua=1.0 e calibrada=0.85. Passar por
-                # esta função sempre, mesmo antes de haver calibração, é o que faz
-                # ligá-la depois ser trocar UMA chamada.
-                confianca_calibrada=aplicar_sem_calibracao(acao.repertorio_confianca),
+                # A troca de UMA chamada que o comentário anterior prometia: com
+                # calibração treinada (`synditracker calibrar`), a confiança do modelo
+                # passa pela isotônica ajustada às ratificações; sem ela, segue o teto
+                # conservador de 0,85 — `aplicar_ou_descontar` é quem decide.
+                confianca_calibrada=aplicar_ou_descontar(
+                    calibracao, acao.repertorio_confianca
+                ),
                 e_vertical_foco=False,
                 entidade_nova=False,
                 orcamento_revisao_restante=revisao_restante,
@@ -998,7 +1037,9 @@ def rodar_sort(
             repo.marcar_roteamento_evento(
                 conn, evento_id, rota=rota.destino,
                 confianca_crua=acao.repertorio_confianca,
-                confianca_calibrada=aplicar_sem_calibracao(acao.repertorio_confianca),
+                confianca_calibrada=aplicar_ou_descontar(
+                    calibracao, acao.repertorio_confianca
+                ),
                 vertical_foco=False,
             )
             # Alvo POLIMÓRFICO, não só empresa. Metade da ação sindical do mundo não
@@ -1200,6 +1241,9 @@ def rodar_pra_b(
     repo.upsert_codificador(
         conn, id=codificador_pipeline_id, tipo="llm", rotulo=f"{tier3.provider}/{tier3.model}"
     )
+    prompt_versao = versao_prompt_camada_b(
+        codebook=codebook, prompts_dir=settings.prompts_dir, prompt_nome=tier3.prompt
+    )
 
     gasto_inicial = repo.gasto_mes_atual(conn) if orcamento_mensal_usd is not None else 0.0
     gasto_stage = 0.0
@@ -1240,7 +1284,7 @@ def rodar_pra_b(
                 falha += 1
                 audit.registrar(
                     conn, run_id=run_id, tier=3, provider=tier3.provider, model=tier3.model,
-                    prompt_versao=tier3.prompt, documento_id=evento.documento_id,
+                    prompt_versao=prompt_versao, documento_id=evento.documento_id,
                     tokens_in=None, tokens_cache_read=None, tokens_out=None,
                     precos=tier3.preco_usd_por_milhao,
                     json_valido=False, latencia_ms=None, criado_em=agora,
@@ -1252,7 +1296,7 @@ def rodar_pra_b(
             sucesso += 1
             audit.registrar(
                 conn, run_id=run_id, tier=3, provider=resultado.provider, model=resultado.model,
-                prompt_versao=tier3.prompt, documento_id=evento.documento_id,
+                prompt_versao=prompt_versao, documento_id=evento.documento_id,
                 tokens_in=resultado.tokens_in, tokens_cache_read=resultado.tokens_cache_read,
                 tokens_out=resultado.tokens_out, precos=tier3.preco_usd_por_milhao,
                 json_valido=True, latencia_ms=resultado.latencia_ms, criado_em=agora,
@@ -1341,6 +1385,9 @@ def rodar_pra_c(
     repo.upsert_codificador(
         conn, id=codificador_pipeline_id, tipo="llm", rotulo=f"{tier5.provider}/{tier5.model}"
     )
+    prompt_versao = versao_prompt_camada_c(
+        codebook=codebook, prompts_dir=settings.prompts_dir, prompt_nome=tier5.prompt
+    )
 
     gasto_inicial = repo.gasto_mes_atual(conn) if orcamento_mensal_usd is not None else 0.0
     gasto_stage = 0.0
@@ -1380,7 +1427,7 @@ def rodar_pra_c(
                 falha += 1
                 audit.registrar(
                     conn, run_id=run_id, tier=5, provider=tier5.provider, model=tier5.model,
-                    prompt_versao=tier5.prompt, documento_id=None, tokens_in=None,
+                    prompt_versao=prompt_versao, documento_id=None, tokens_in=None,
                     tokens_cache_read=None, tokens_out=None,
                     precos=tier5.preco_usd_por_milhao,
                     json_valido=False, latencia_ms=None, criado_em=agora,
@@ -1394,7 +1441,7 @@ def rodar_pra_c(
             sucesso += 1
             audit.registrar(
                 conn, run_id=run_id, tier=5, provider=resultado.provider, model=resultado.model,
-                prompt_versao=tier5.prompt, documento_id=None, tokens_in=resultado.tokens_in,
+                prompt_versao=prompt_versao, documento_id=None, tokens_in=resultado.tokens_in,
                 tokens_cache_read=resultado.tokens_cache_read, tokens_out=resultado.tokens_out,
                 precos=tier5.preco_usd_por_milhao, json_valido=True,
                 latencia_ms=resultado.latencia_ms, criado_em=agora,

@@ -44,6 +44,8 @@ from synditracker.llm.router import RouterError, TierConfig, load_tiers, resolve
 from synditracker.llm.schemas import ExtracaoEvento, TriagemResultado
 from synditracker.resolve.entities import seed_from_gazetteer
 from synditracker.settings import Settings, get_settings
+from synditracker.sort.calibration import MIN_PARES_CALIBRACAO, CalibracaoInsuficiente
+from synditracker.sort.calibration import treinar as treinar_calibracao
 
 app = typer.Typer(
     name="synditracker",
@@ -832,6 +834,62 @@ def export(
 ) -> None:
     """Exporta o dataset com proveniência e nota de viés. Implementado no M8."""
     _not_implemented("export", "M8")
+
+
+@app.command()
+def calibrar(
+    alvo: str = typer.Option(
+        stages.ALVO_CALIBRACAO_REPERTORIO, help="Por enquanto só 'repertorio'."
+    ),
+) -> None:
+    """Treina a calibração de confiança a partir das ratificações humanas.
+
+    A confiança auto-relatada por LLM é notoriamente mal calibrada — rotear com ela é
+    enganar a si mesmo (`sort/calibration.py`). Este comando pega os eventos que um
+    humano ratificou, compara o rótulo do modelo com o do revisor e ajusta uma
+    regressão isotônica. Enquanto não houver pares suficientes, o pipeline segue com o
+    teto conservador de 0,85, e este comando diz quantas ratificações ainda faltam.
+
+    Retreinar é seguro e idempotente: a calibração é derivada de `codificacao` e
+    substituída inteira a cada execução.
+    """
+    if alvo != stages.ALVO_CALIBRACAO_REPERTORIO:
+        console.print(
+            f"[yellow]alvo '{alvo}' não existe[/yellow] — só "
+            f"'{stages.ALVO_CALIBRACAO_REPERTORIO}' é calibrável hoje. `e_acao_sindical` "
+            "entra em `rotear` como booleano, sem confiança, então não há o que calibrar."
+        )
+        raise typer.Exit(code=1)
+
+    settings = get_settings()
+    conn = connect(settings.resolved_db_path)
+    try:
+        pares = repo.pares_calibracao_repertorio(conn)
+        try:
+            cal = treinar_calibracao(pares, alvo=alvo)
+        except CalibracaoInsuficiente:
+            faltam = MIN_PARES_CALIBRACAO - len(pares)
+            console.print(
+                f"[yellow]{len(pares)} ratificação(ões) utilizável(is)[/yellow] — faltam "
+                f"{faltam} para os {MIN_PARES_CALIBRACAO} mínimos.\n"
+                "O pipeline continua descontando a confiança para 0,85 até lá "
+                "(nada quebra; só não há calibração medida)."
+            )
+            raise typer.Exit(code=1) from None
+
+        repo.salvar_calibracao(
+            conn, alvo=alvo, xs=list(cal.xs), ys=list(cal.ys),
+            n_treino=cal.n_treino, ece=cal.ece, treinada_em=_agora(),
+        )
+        conn.commit()
+        acertos = sum(1 for _, acertou in pares if acertou)
+        console.print(
+            f"[green]Calibração '{alvo}' treinada[/green] — {cal.n_treino} pares, "
+            f"{acertos} acertos ({acertos / cal.n_treino:.1%}), ECE {cal.ece:.3f}.\n"
+            "[dim]`process --stage sort` já passa a usá-la no roteamento.[/dim]"
+        )
+    finally:
+        conn.close()
 
 
 @app.command(name="eval")

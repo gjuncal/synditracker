@@ -323,3 +323,181 @@ def test_fontes_reporta_saude_e_funil(client: TestClient) -> None:
     r = client.get("/fontes")
     assert r.status_code == 200
     assert "uni-global" in r.text
+
+
+# ─────────── Passo 1 do laço de aprendizado: o porquê e a evidência da correção ───────────
+# A ratificação já gravava `(texto → rótulo)`. O que ensina — a um segundo codificador,
+# e mais adiante a um bloco de exemplos — é a REGRA aplicada e o trecho que a sustenta.
+
+
+def _texto_do_documento(settings: Settings, documento_id: int) -> str:
+    conn = connect(settings.resolved_db_path)
+    try:
+        row = conn.execute(
+            "SELECT texto FROM documento WHERE id = ?", (documento_id,)
+        ).fetchone()
+        return str(row["texto"])
+    finally:
+        conn.close()
+
+
+def _codificacao_humana(settings: Settings, evento_id: int) -> repo.CodificacaoDB:
+    conn = connect(settings.resolved_db_path)
+    try:
+        humanas = [
+            c
+            for c in repo.codificacoes_de_evento(conn, evento_id, camada="A")
+            if c.codificador_tipo == "humano"
+        ]
+        assert len(humanas) == 1
+        return humanas[0]
+    finally:
+        conn.close()
+
+
+def test_ratificar_grava_nota_e_span_selecionado(
+    client: TestClient, settings: Settings, seeded: dict[str, int]
+) -> None:
+    texto = _texto_do_documento(settings, seeded["documento_id"])
+    inicio = texto.index("Amazon")
+    fim = inicio + len("Amazon")
+
+    r = client.post(
+        f"/eventos/{seeded['evento_id']}/ratificar",
+        data={
+            "acao": "ratificar",
+            "tipo_repertorio": "greve_total",
+            "nota": "greve formal com paralisação total — o texto diz 'began a strike'",
+            "span_documento_id": str(seeded["documento_id"]),
+            "span_inicio": str(inicio),
+            "span_fim": str(fim),
+        },
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+
+    humana = _codificacao_humana(settings, seeded["evento_id"])
+    assert humana.nota is not None and "began a strike" in humana.nota
+    assert len(humana.spans) == 1
+    # A citação é recortada no servidor, a partir do texto do banco — o formulário nunca
+    # a envia. É isso que garante que citação e offsets não podem discordar.
+    assert humana.spans[0].citacao == "Amazon"
+    assert (humana.spans[0].span_inicio, humana.spans[0].span_fim) == (inicio, fim)
+
+
+def test_ratificar_sem_nota_grava_null_e_nao_string_vazia(
+    client: TestClient, settings: Settings, seeded: dict[str, int]
+) -> None:
+    """NULL distingue "não justificou" de "abriu o campo e não escreveu" — sem isso a
+    métrica de quantas correções têm justificativa conta string vazia como justificativa."""
+    client.post(
+        f"/eventos/{seeded['evento_id']}/ratificar",
+        data={"acao": "ratificar", "tipo_repertorio": "greve_total", "nota": "   "},
+        follow_redirects=False,
+    )
+    assert _codificacao_humana(settings, seeded["evento_id"]).nota is None
+
+
+def test_ratificar_ignora_span_de_documento_alheio_ao_evento(
+    client: TestClient, settings: Settings, seeded: dict[str, int]
+) -> None:
+    """Sem esta checagem, um POST direto ancoraria a evidência de um evento no texto de
+    outro — e a evidência ficaria plausível e errada, que é o pior modo de falha."""
+    conn = connect(settings.resolved_db_path)
+    try:
+        fonte_id = conn.execute("SELECT id FROM fonte LIMIT 1").fetchone()["id"]
+        outro_doc = repo.inserir_documento(
+            conn,
+            fonte_id=fonte_id,
+            url_canonica="https://example.org/2",
+            content_hash="h2",
+            titulo="Outro",
+            texto="Texto de um documento que não pertence a este evento.",
+            data_pub="2025-11-21",
+            idioma="en",
+            coletado_em=_agora(),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    client.post(
+        f"/eventos/{seeded['evento_id']}/ratificar",
+        data={
+            "acao": "ratificar",
+            "tipo_repertorio": "greve_total",
+            "span_documento_id": str(outro_doc),
+            "span_inicio": "0",
+            "span_fim": "5",
+        },
+        follow_redirects=False,
+    )
+    assert _codificacao_humana(settings, seeded["evento_id"]).spans == ()
+
+
+def test_ratificar_ignora_span_fora_do_texto(
+    client: TestClient, settings: Settings, seeded: dict[str, int]
+) -> None:
+    """O texto pode ter mudado entre o carregamento da página e o POST."""
+    client.post(
+        f"/eventos/{seeded['evento_id']}/ratificar",
+        data={
+            "acao": "ratificar",
+            "tipo_repertorio": "greve_total",
+            "span_documento_id": str(seeded["documento_id"]),
+            "span_inicio": "0",
+            "span_fim": "999999",
+        },
+        follow_redirects=False,
+    )
+    assert _codificacao_humana(settings, seeded["evento_id"]).spans == ()
+
+
+def test_ratificar_sem_span_continua_funcionando(
+    client: TestClient, settings: Settings, seeded: dict[str, int]
+) -> None:
+    """Os dois campos são opcionais: exigir justificativa em toda ratificação
+    encareceria o recurso escasso do projeto (decisão travada nº 8)."""
+    r = client.post(
+        f"/eventos/{seeded['evento_id']}/ratificar",
+        data={"acao": "ratificar", "tipo_repertorio": "greve_total"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert _codificacao_humana(settings, seeded["evento_id"]).spans == ()
+
+
+def test_rejeitar_tambem_registra_o_motivo(
+    client: TestClient, settings: Settings, seeded: dict[str, int]
+) -> None:
+    """A justificativa de uma REJEIÇÃO é o sinal mais denso que a revisão produz — é o
+    caso em que a máquina errou por inteiro."""
+    client.post(
+        f"/eventos/{seeded['evento_id']}/ratificar",
+        data={
+            "acao": "rejeitar",
+            "tipo_repertorio": "greve_total",
+            "nota": "não é ação sindical — é nota institucional sobre resultado financeiro",
+        },
+        follow_redirects=False,
+    )
+    humana = _codificacao_humana(settings, seeded["evento_id"])
+    assert humana.nota is not None and "resultado financeiro" in humana.nota
+
+
+def test_tela_do_evento_mostra_nota_e_campo_de_evidencia(
+    client: TestClient, seeded: dict[str, int]
+) -> None:
+    client.post(
+        f"/eventos/{seeded['evento_id']}/ratificar",
+        data={
+            "acao": "ratificar",
+            "tipo_repertorio": "greve_total",
+            "nota": "justificativa visível na tela",
+        },
+        follow_redirects=False,
+    )
+    r = client.get(f"/eventos/{seeded['evento_id']}")
+    assert "justificativa visível na tela" in r.text
+    assert 'name="span_documento_id"' in r.text
+    assert f'data-documento-id="{seeded["documento_id"]}"' in r.text
