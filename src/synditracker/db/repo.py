@@ -8,6 +8,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from synditracker.sample.qa import ItemSorteado
+
 _DOMAIN_TABLES = (
     "fonte",
     "documento",
@@ -328,10 +330,11 @@ def iniciar_varredura(
     cursor = conn.execute(
         """
         INSERT INTO varredura
-          (run_id, iniciada_em, orcamento_fetches, orcamento_llm, orcamento_revisao)
-        VALUES (?, ?, ?, ?, ?)
+          (run_id, iniciada_em, heartbeat_em, ultimo_estagio, orcamento_fetches,
+           orcamento_llm, orcamento_revisao)
+        VALUES (?, ?, ?, 'iniciada', ?, ?, ?)
         """,
-        (run_id, iniciada_em, orcamento_fetches, orcamento_llm, orcamento_revisao),
+        (run_id, iniciada_em, iniciada_em, orcamento_fetches, orcamento_llm, orcamento_revisao),
     )
     assert cursor.lastrowid is not None
     return cursor.lastrowid
@@ -360,9 +363,199 @@ def finalizar_varredura(
     conn: sqlite3.Connection, varredura_id: int, *, status: str, concluida_em: str
 ) -> None:
     conn.execute(
-        "UPDATE varredura SET status = ?, concluida_em = ? WHERE id = ?",
-        (status, concluida_em, varredura_id),
+        """UPDATE varredura SET status = ?, estado_execucao = ?, concluida_em = ?,
+           heartbeat_em = ? WHERE id = ?""",
+        (status, "concluida" if status == "concluida" else "erro", concluida_em,
+         concluida_em, varredura_id),
     )
+
+
+def tocar_varredura(
+    conn: sqlite3.Connection, varredura_id: int, *, estagio: str, agora: str
+) -> None:
+    """Heartbeat explícito: uma execução caída não volta a parecer ativa para sempre."""
+    conn.execute(
+        """UPDATE varredura SET heartbeat_em = ?, ultimo_estagio = ?
+           WHERE id = ? AND estado_execucao <> 'interrompida'""",
+        (agora, estagio, varredura_id),
+    )
+
+
+def recuperar_varreduras_orfas(
+    conn: sqlite3.Connection, *, agora: str, ttl_segundos: int = 3600
+) -> int:
+    """Marca trabalho sem heartbeat como interrompido, preservando seu último estágio."""
+    cursor = conn.execute(
+        """UPDATE varredura
+           SET status = 'erro', estado_execucao = 'interrompida', estado_metricas = 'parcial',
+               concluida_em = COALESCE(concluida_em, ?)
+           WHERE status = 'rodando' AND estado_execucao = 'rodando'
+             AND (heartbeat_em IS NULL OR julianday(heartbeat_em) IS NULL
+                  OR julianday(?) - julianday(heartbeat_em) > ? / 86400.0)""",
+        (agora, agora, ttl_segundos),
+    )
+    return cursor.rowcount
+
+
+def registrar_diagnostico_varredura(
+    conn: sqlite3.Connection,
+    *,
+    varredura_id: int,
+    alvo_id: int | None,
+    provedor: str | None,
+    modalidade: str,
+    idioma: str | None,
+    consulta_normalizada: str | None,
+    iniciado_em: str,
+    concluido_em: str,
+    status: str,
+    latencia_ms: int,
+    resultados_retornados: int,
+    urls_unicas: int,
+    urls_duplicadas: int,
+    tentativas_fetch: int,
+    fetches_sucesso: int,
+    documentos_extraidos: int,
+    aprovados_tier0: int,
+    erro_tipo: str | None = None,
+    retry: int = 0,
+    provedor_suspenso: bool = False,
+) -> None:
+    conn.execute(
+        """INSERT INTO diagnostico_varredura
+           (varredura_id, alvo_id, provedor, modalidade, idioma, consulta_normalizada,
+            iniciado_em, concluido_em, status, latencia_ms, resultados_retornados,
+            urls_unicas, urls_duplicadas, tentativas_fetch, fetches_sucesso,
+            documentos_extraidos, aprovados_tier0, erro_tipo, retry, provedor_suspenso)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (varredura_id, alvo_id, provedor, modalidade, idioma, consulta_normalizada,
+         iniciado_em, concluido_em, status, latencia_ms, resultados_retornados,
+         urls_unicas, urls_duplicadas, tentativas_fetch, fetches_sucesso,
+         documentos_extraidos, aprovados_tier0, erro_tipo, retry, int(provedor_suspenso)),
+    )
+
+
+@dataclass(frozen=True)
+class MetricasVarredura:
+    documentos: int
+    classificados: int
+    eventos: int
+    campanhas: int
+    rejeicoes: int
+    chamadas_llm: int
+    tokens_economizados: int
+    novos_para_revisao: int
+    custo_usd: float
+    duracao_ms: int
+    estado: str
+
+
+def finalizar_metricas_varredura(
+    conn: sqlite3.Connection, varredura_id: int, *, agora: str
+) -> MetricasVarredura:
+    """Recalcula métricas a partir do banco; portanto é seguro repetir em retry.
+
+    A coleta só conhece fetches. Chamadas LLM e eventos nascem em estágios posteriores,
+    logo estes valores não podem ser "fechados" no fim de `sweep`.
+    """
+    row = conn.execute(
+        """SELECT
+             (SELECT COUNT(*) FROM documento WHERE varredura_id = v.id) AS documentos,
+             (SELECT COUNT(*) FROM documento WHERE varredura_id = v.id
+                AND tier1_relevante IS NOT NULL) AS classificados,
+             (SELECT COUNT(*) FROM documento WHERE varredura_id = v.id
+                AND tier0_passou = 0) AS rejeicoes,
+             (SELECT COUNT(DISTINCT d.evento_id) FROM documento d WHERE d.varredura_id = v.id
+                AND d.evento_id IS NOT NULL) AS eventos,
+             (SELECT COUNT(DISTINCT ce.campanha_id) FROM documento d
+                JOIN campanha_evento ce ON ce.evento_id = d.evento_id
+                WHERE d.varredura_id = v.id) AS campanhas,
+             (SELECT COUNT(*) FROM llm_call l JOIN documento d ON d.id = l.documento_id
+                WHERE d.varredura_id = v.id) AS chamadas,
+             (SELECT COALESCE(SUM(l.tokens_cache_read), 0) FROM llm_call l
+                JOIN documento d ON d.id = l.documento_id WHERE d.varredura_id = v.id) AS cache,
+             (SELECT COALESCE(SUM(l.custo_usd), 0) FROM llm_call l JOIN documento d
+                ON d.id = l.documento_id WHERE d.varredura_id = v.id) AS custo,
+             (SELECT COUNT(DISTINCT d.evento_id) FROM documento d
+                JOIN evento e ON e.id = d.evento_id
+                WHERE d.varredura_id = v.id AND e.status_verificacao = 'proposto') AS revisao,
+             (SELECT COUNT(*) FROM documento
+                WHERE varredura_id = v.id AND tier1_relevante IS NULL) AS pendentes,
+             v.iniciada_em, v.estado_execucao, v.ultimo_estagio,
+             v.metricas_finalizadas_em,
+             MAX(0, COALESCE(
+               CAST((julianday(COALESCE(v.metricas_finalizadas_em, ?))
+                     - julianday(v.iniciada_em)) * 86400000 AS INTEGER),
+               v.duracao_ms, 0
+             )) AS duracao
+           FROM varredura v WHERE v.id = ?""",
+        (agora, varredura_id),
+    ).fetchone()
+    if row is None:
+        raise ValueError(f"varredura inexistente: {varredura_id}")
+    final = int(row["pendentes"] or 0) == 0 and row["estado_execucao"] == "concluida"
+    estado = "final" if final else "parcial"
+    finalizada_em = (row["metricas_finalizadas_em"] or agora) if final else None
+    duracao_ms = int(row["duracao"])
+    ultimo_estagio = (
+        row["ultimo_estagio"]
+        if row["estado_execucao"] == "interrompida"
+        else ("finalizado" if final else "aguardando_classificacao")
+    )
+    conn.execute(
+        """UPDATE varredura SET chamadas_llm = ?, tokens_economizados = ?,
+           novos_para_revisao = ?, documentos_extraidos = ?, documentos_classificados = ?,
+           eventos_criados = ?, campanhas_criadas = ?, rejeicoes = ?, custo_usd = ?,
+           duracao_ms = ?, estado_metricas = ?, metricas_finalizadas_em = ?,
+           ultimo_estagio = ?, heartbeat_em = ?
+           WHERE id = ?""",
+        (row["chamadas"], row["cache"], row["revisao"], row["documentos"],
+         row["classificados"], row["eventos"], row["campanhas"], row["rejeicoes"],
+         row["custo"], duracao_ms, estado, finalizada_em, ultimo_estagio, agora, varredura_id),
+    )
+    return MetricasVarredura(
+        documentos=int(row["documentos"]),
+        classificados=int(row["classificados"]),
+        eventos=int(row["eventos"]),
+        campanhas=int(row["campanhas"]),
+        rejeicoes=int(row["rejeicoes"]),
+        chamadas_llm=int(row["chamadas"]),
+        tokens_economizados=int(row["cache"]),
+        novos_para_revisao=int(row["revisao"]),
+        custo_usd=float(row["custo"]),
+        duracao_ms=duracao_ms,
+        estado=estado,
+    )
+
+
+def finalizar_metricas_varreduras_pendentes(conn: sqlite3.Connection, *, agora: str) -> None:
+    for row in conn.execute("SELECT id FROM varredura WHERE estado_metricas = 'parcial'"):
+        finalizar_metricas_varredura(conn, int(row["id"]), agora=agora)
+
+
+def varreduras_com_metricas_pendentes(conn: sqlite3.Connection) -> list[int]:
+    return [
+        int(row["id"])
+        for row in conn.execute(
+            "SELECT id FROM varredura WHERE estado_metricas = 'parcial' ORDER BY id"
+        )
+    ]
+
+
+def varreduras_prontas_para_finalizar(conn: sqlite3.Connection) -> list[int]:
+    """Parciais cujo processamento acabou; usadas para retry no startup."""
+    return [
+        int(row["id"])
+        for row in conn.execute(
+            """SELECT v.id FROM varredura v
+               WHERE v.estado_metricas = 'parcial' AND v.estado_execucao = 'concluida'
+                 AND NOT EXISTS (
+                   SELECT 1 FROM documento d
+                   WHERE d.varredura_id = v.id AND d.tier1_relevante IS NULL
+                 )
+               ORDER BY v.id"""
+        )
+    ]
 
 
 @dataclass(frozen=True)
@@ -431,12 +624,45 @@ def contar_varreduras(conn: sqlite3.Connection) -> int:
 
 
 def iniciar_run(conn: sqlite3.Connection, comando: str, iniciado_em: str) -> int:
+    anterior = conn.execute(
+        "SELECT id, status, tentativa FROM run WHERE comando = ? ORDER BY id DESC LIMIT 1",
+        (comando,),
+    ).fetchone()
+    e_retry = anterior is not None and anterior["status"] in {"erro", "interrompido"}
+    retry_de = int(anterior["id"]) if e_retry else None
+    tentativa = int(anterior["tentativa"]) + 1 if e_retry else 1
     cursor = conn.execute(
-        "INSERT INTO run (comando, iniciado_em, status) VALUES (?, ?, 'rodando')",
-        (comando, iniciado_em),
+        """INSERT INTO run
+           (comando, iniciado_em, status, heartbeat_em, ultimo_estagio,
+            retry_de_run_id, tentativa)
+           VALUES (?, ?, 'rodando', ?, 'iniciada', ?, ?)""",
+        (comando, iniciado_em, iniciado_em, retry_de, tentativa),
     )
     assert cursor.lastrowid is not None
     return cursor.lastrowid
+
+
+def tocar_run(conn: sqlite3.Connection, run_id: int, *, estagio: str, agora: str) -> None:
+    """Atualiza somente uma tentativa viva; nunca ressuscita uma finalizada."""
+    conn.execute(
+        "UPDATE run SET heartbeat_em = ?, ultimo_estagio = ? "
+        "WHERE id = ? AND status = 'rodando'",
+        (agora, estagio, run_id),
+    )
+
+
+def recuperar_runs_orfaos(
+    conn: sqlite3.Connection, *, agora: str, ttl_segundos: int = 3600
+) -> int:
+    cursor = conn.execute(
+        """UPDATE run
+           SET status = 'interrompido', concluido_em = COALESCE(concluido_em, ?)
+           WHERE status = 'rodando'
+             AND (heartbeat_em IS NULL OR julianday(heartbeat_em) IS NULL
+                  OR julianday(?) - julianday(heartbeat_em) > ? / 86400.0)""",
+        (agora, agora, ttl_segundos),
+    )
+    return cursor.rowcount
 
 
 def finalizar_run(
@@ -448,8 +674,9 @@ def finalizar_run(
     concluido_em: str,
 ) -> None:
     conn.execute(
-        "UPDATE run SET status = ?, metricas = ?, concluido_em = ? WHERE id = ?",
-        (status, json.dumps(metricas, ensure_ascii=False), concluido_em, run_id),
+        """UPDATE run SET status = ?, metricas = ?, concluido_em = ?,
+           heartbeat_em = ?, ultimo_estagio = 'finalizada' WHERE id = ?""",
+        (status, json.dumps(metricas, ensure_ascii=False), concluido_em, concluido_em, run_id),
     )
 
 
@@ -464,17 +691,21 @@ class DocumentoDB:
 
 
 def _documentos_com_filtro(
-    conn: sqlite3.Connection, *, condicao: str, limit: int | None
+    conn: sqlite3.Connection,
+    *,
+    condicao: str,
+    limit: int | None,
+    parametros: tuple[object, ...] = (),
 ) -> list[DocumentoDB]:
     sql = (
         "SELECT d.id, f.slug AS fonte_slug, d.titulo, d.texto, d.idioma, d.data_pub "
         "FROM documento d JOIN fonte f ON f.id = d.fonte_id "
         f"WHERE {condicao} ORDER BY d.id"  # noqa: S608 — condicao é constante interna, não input
     )
-    params: tuple[int, ...] = ()
+    params = parametros
     if limit is not None:
         sql += " LIMIT ?"
-        params = (limit,)
+        params += (limit,)
     rows = conn.execute(sql, params).fetchall()
     return [
         DocumentoDB(
@@ -527,7 +758,10 @@ def documentos_pendentes_tier1(
 
 
 def documentos_pendentes_sort(
-    conn: sqlite3.Connection, *, limit: int | None = None
+    conn: sqlite3.Connection,
+    *,
+    limit: int | None = None,
+    varredura_id: int | None = None,
 ) -> list[DocumentoDB]:
     """O espelho de `documentos_pendentes_tier0`: só documento de VARREDURA.
 
@@ -535,8 +769,13 @@ def documentos_pendentes_sort(
     para o Tier 0 (peneira Amazon), varredura vem para cá (Sorter, taxonomia global do
     codebook). Antes desta função existir, o lado da varredura ficava parado para
     sempre: `sweep` gravava com `tier0_passou IS NULL` e nenhum estágio lia."""
+    condicao = "d.tier0_passou IS NULL AND d.varredura_id IS NOT NULL"
+    parametros: tuple[object, ...] = ()
+    if varredura_id is not None:
+        condicao += " AND d.varredura_id = ?"
+        parametros = (varredura_id,)
     return _documentos_com_filtro(
-        conn, condicao="d.tier0_passou IS NULL AND d.varredura_id IS NOT NULL", limit=limit
+        conn, condicao=condicao, limit=limit, parametros=parametros
     )
 
 
@@ -904,6 +1143,9 @@ def inserir_codificacao(
     subdimensao: str | None = None,
     confianca: float | None = None,
     nota: str | None = None,
+    llm_call_id: int | None = None,
+    prompt_versao: str | None = None,
+    schema_versao: str | None = None,
 ) -> int:
     """Camadas A/B ancoram em `evento_id`; Camada C ancora em `campanha_id`
     (CHECK constraint do 001_init.sql — violar isso levanta sqlite3.IntegrityError).
@@ -921,9 +1163,11 @@ def inserir_codificacao(
         """
         INSERT INTO codificacao
           (evento_id, campanha_id, camada, valor, modo, subdimensao, codificador_id,
-           confianca, codebook_versao, criado_em, nota)
+           confianca, codebook_versao, criado_em, nota, llm_call_id, prompt_versao,
+           schema_versao)
         VALUES (:evento_id, :campanha_id, :camada, :valor, :modo, :subdimensao,
-                :codificador_id, :confianca, :codebook_versao, :criado_em, :nota)
+                :codificador_id, :confianca, :codebook_versao, :criado_em, :nota,
+                :llm_call_id, :prompt_versao, :schema_versao)
         """,
         {
             "evento_id": evento_id,
@@ -937,6 +1181,9 @@ def inserir_codificacao(
             "codebook_versao": codebook_versao,
             "criado_em": criado_em,
             "nota": nota,
+            "llm_call_id": llm_call_id,
+            "prompt_versao": prompt_versao,
+            "schema_versao": schema_versao,
         },
     )
     assert cursor.lastrowid is not None
@@ -1588,37 +1835,648 @@ class CodificadorDB:
 
 @dataclass(frozen=True)
 class VereditoQADB:
+    amostra_id: int
+    rodada_id: int
     evento_id: int
     estrato: str
     peso: float
-    correto: bool
+    resultado: str | None
+    populacao_estrato: int | None
+    tamanho_amostra_estrato: int | None
+    proposta_valor: str | None
+    valor_novo: str | None
+    proposta_confianca: float | None
+    idioma: str | None
+    regiao: str | None
+    fonte: str | None
+    modelo: str | None
+    prompt_versao: str | None
+    json_valido: bool | None
+
+    @property
+    def correto(self) -> bool | None:
+        if self.resultado == "correto":
+            return True
+        if self.resultado in {"incorreto", "parcial"}:
+            return False
+        return None
 
 
-def amostra_qa_vereditos(conn: sqlite3.Connection) -> list[VereditoQADB]:
-    """Vereditos já revisados da amostragem de QA (DASHBOARD.md/PRECOLETA.md §8) —
-    insumo para `sample.qa.taxa_erro_ponderada`. Só itens com `veredito` preenchido
-    entram; sorteado-mas-ainda-não-revisado não conta como "correto" nem "incorreto"."""
+@dataclass(frozen=True)
+class PopulacaoQADB:
+    evento_id: int
+    proposta_id: int
+    proposta_valor: str
+    proposta_confianca: float | None
+    estrato: str
+    idioma: str
+    regiao: str
+    fonte: str
+    modelo: str
+    prompt_versao: str | None
+    schema_versao: str | None
+    codebook_versao: str
+    llm_call_id: int | None
+    json_valido: bool | None
+    criterios_dirigidos: tuple[str, ...]
+
+
+def populacao_qa(conn: sqlite3.Connection) -> list[PopulacaoQADB]:
+    """Fotografia das propostas globais elegíveis ao QA de categoria.
+
+    O estrato probabilístico é único (categoria × região × idioma). Sinais de risco
+    sobrepostos ficam em ``criterios_dirigidos`` e são deduplicados antes de formar a
+    fila dirigida. A proposta é a linha exata de ``codificacao``; ``evento`` pode ser
+    corrigido depois sem apagar o que foi avaliado.
+    """
     rows = conn.execute(
-        "SELECT evento_id, estrato, peso, veredito FROM amostra_qa WHERE veredito IS NOT NULL"
+        """
+        WITH ultima_llm AS (
+          SELECT c.id, c.evento_id, c.valor, c.confianca, c.codebook_versao,
+                 c.llm_call_id, c.prompt_versao, c.schema_versao,
+                 cd.rotulo AS modelo,
+                 ROW_NUMBER() OVER (
+                   PARTITION BY c.evento_id ORDER BY c.criado_em DESC, c.id DESC
+                 ) AS ordem
+          FROM codificacao c JOIN codificador cd ON cd.id = c.codificador_id
+          WHERE c.camada = 'A' AND cd.tipo = 'llm'
+        ), divergencia AS (
+          SELECT c.evento_id, COUNT(DISTINCT c.valor) AS n_valores
+          FROM codificacao c JOIN codificador cd ON cd.id = c.codificador_id
+          WHERE c.camada = 'A' AND cd.tipo = 'llm'
+          GROUP BY c.evento_id
+        )
+        SELECT e.id AS evento_id, l.id AS proposta_id, l.valor AS proposta_valor,
+               l.confianca AS proposta_confianca, l.codebook_versao, l.modelo, dv.n_valores,
+               COALESCE((SELECT d.idioma FROM documento d WHERE d.evento_id = e.id
+                         AND d.idioma IS NOT NULL ORDER BY d.id LIMIT 1), 'sem-idioma') AS idioma,
+               COALESCE((SELECT el.pais FROM evento_local el WHERE el.evento_id = e.id
+                         ORDER BY el.pais LIMIT 1), 'sem-regiao') AS regiao,
+               COALESCE((SELECT f.slug FROM documento d JOIN fonte f ON f.id = d.fonte_id
+                         WHERE d.evento_id = e.id ORDER BY d.id LIMIT 1), 'sem-fonte') AS fonte,
+               l.llm_call_id, l.prompt_versao, l.schema_versao, lc.json_valido,
+               (SELECT COUNT(*) FROM documento d WHERE d.evento_id = e.id) AS n_documentos,
+               (SELECT COUNT(DISTINCT el.pais) FROM evento_local el WHERE el.evento_id = e.id)
+                 AS n_paises,
+               (SELECT MIN(total_fonte) FROM (
+                  SELECT COUNT(*) AS total_fonte FROM documento todos
+                  WHERE todos.fonte_id IN (
+                    SELECT d.fonte_id FROM documento d WHERE d.evento_id=e.id
+                  )
+                  GROUP BY todos.fonte_id
+                )) AS menor_fonte,
+               (SELECT COUNT(*) FROM codificacao_span cs
+                WHERE cs.codificacao_id = l.id) AS n_evidencias
+        FROM evento e JOIN ultima_llm l ON l.evento_id = e.id AND l.ordem = 1
+        JOIN divergencia dv ON dv.evento_id = e.id
+        LEFT JOIN llm_call lc ON lc.id = l.llm_call_id
+        WHERE e.status_verificacao = 'proposto' AND e.vertical_foco = 0
+        ORDER BY e.id
+        """
+    ).fetchall()
+    frequencia_categoria: dict[str, int] = {}
+    frequencia_idioma: dict[str, int] = {}
+    frequencia_regiao: dict[str, int] = {}
+    for row in rows:
+        frequencia_categoria[row["proposta_valor"]] = (
+            frequencia_categoria.get(row["proposta_valor"], 0) + 1
+        )
+        frequencia_idioma[row["idioma"]] = frequencia_idioma.get(row["idioma"], 0) + 1
+        frequencia_regiao[row["regiao"]] = frequencia_regiao.get(row["regiao"], 0) + 1
+
+    resultado: list[PopulacaoQADB] = []
+    for row in rows:
+        criterios: list[str] = []
+        confianca = row["proposta_confianca"]
+        if confianca is None or confianca < 0.65:
+            criterios.append("baixa_confianca")
+        if row["n_valores"] > 1:
+            criterios.append("discordancia_modelos")
+        if row["proposta_valor"] == "outro" or frequencia_categoria[row["proposta_valor"]] <= 5:
+            criterios.append("categoria_rara_ou_outro")
+        if frequencia_idioma[row["idioma"]] <= 5 or frequencia_regiao[row["regiao"]] <= 5:
+            criterios.append("idioma_regiao_pouco_coberto")
+        if row["menor_fonte"] is not None and row["menor_fonte"] <= 10:
+            criterios.append("fonte_nova")
+        if row["n_documentos"] <= 1 or row["n_evidencias"] <= 1:
+            criterios.append("evidencia_unica")
+        if row["n_paises"] >= 2 or row["n_documentos"] >= 3:
+            criterios.append("alto_impacto")
+        estrato = f"{row['proposta_valor']}|{row['regiao']}|{row['idioma']}"
+        resultado.append(
+            PopulacaoQADB(
+                evento_id=row["evento_id"],
+                proposta_id=row["proposta_id"],
+                proposta_valor=row["proposta_valor"],
+                proposta_confianca=row["proposta_confianca"],
+                estrato=estrato,
+                idioma=row["idioma"],
+                regiao=row["regiao"],
+                fonte=row["fonte"],
+                modelo=row["modelo"],
+                prompt_versao=row["prompt_versao"],
+                schema_versao=row["schema_versao"],
+                codebook_versao=row["codebook_versao"],
+                llm_call_id=row["llm_call_id"],
+                json_valido=(
+                    None if row["json_valido"] is None else bool(row["json_valido"])
+                ),
+                criterios_dirigidos=tuple(criterios),
+            )
+        )
+    return resultado
+
+
+def criar_rodada_qa(
+    conn: sqlite3.Connection,
+    *,
+    tipo: str,
+    tarefa: str,
+    populacao: list[PopulacaoQADB],
+    itens: list[ItemSorteado],
+    semente: int | None,
+    politica_versao: str,
+    criada_em: str,
+    criada_por: str,
+) -> int:
+    """Persiste rodada e fotografia das unidades selecionadas.
+
+    ``itens`` segue o contrato de ``sample.qa.ItemSorteado`` sem criar dependência do
+    repositório para o módulo estatístico puro.
+    """
+    if tipo not in {"probabilistica", "dirigida"}:
+        raise ValueError(f"tipo de rodada inválido: {tipo!r}")
+    if tipo == "probabilistica" and semente is None:
+        raise ValueError("rodada probabilística exige semente")
+    por_evento = {p.evento_id: p for p in populacao}
+    cursor = conn.execute(
+        """
+        INSERT INTO qa_rodada
+          (tipo, tarefa, populacao_definicao, populacao_n, semente, politica_versao,
+           tratamento_nao_resposta, criada_em, criada_por)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            tipo,
+            tarefa,
+            json.dumps(
+                {
+                    "unidade": "proposta de categoria por evento",
+                    "elegibilidade": (
+                        "evento proposto, fora da vertical de foco, com codificacao LLM"
+                    ),
+                    "estrato": "categoria|regiao|idioma",
+                },
+                ensure_ascii=False,
+            ),
+            len(populacao),
+            semente,
+            politica_versao,
+            (
+                "Excluir não resposta da taxa, publicar pendência e não avaliáveis; "
+                "não imputar acerto."
+            ),
+            criada_em,
+            criada_por,
+        ),
+    )
+    assert cursor.lastrowid is not None
+    rodada_id = cursor.lastrowid
+    for item in itens:
+        evento_id = item.evento_id
+        origem = por_evento[evento_id]
+        probabilidade = item.probabilidade_inclusao
+        peso = item.peso
+        conn.execute(
+            """
+            INSERT INTO amostra_qa
+              (rodada_id, evento_id, proposta_codificacao_id, llm_call_id, estrato,
+               populacao_estrato, tamanho_amostra_estrato, probabilidade_inclusao, peso,
+               criterios_dirigidos, proposta_valor, proposta_confianca, idioma, regiao,
+               fonte, modelo, prompt_versao, schema_versao, codebook_versao, json_valido,
+               sorteado_em)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                rodada_id,
+                evento_id,
+                origem.proposta_id,
+                origem.llm_call_id,
+                item.estrato,
+                item.populacao_estrato or None,
+                item.tamanho_amostra_estrato or None,
+                probabilidade or None,
+                peso or None,
+                json.dumps(origem.criterios_dirigidos, ensure_ascii=False),
+                origem.proposta_valor,
+                origem.proposta_confianca,
+                origem.idioma,
+                origem.regiao,
+                origem.fonte,
+                origem.modelo,
+                origem.prompt_versao,
+                origem.schema_versao,
+                origem.codebook_versao,
+                None if origem.json_valido is None else int(origem.json_valido),
+                criada_em,
+            ),
+        )
+    return rodada_id
+
+
+def amostra_qa_vereditos(
+    conn: sqlite3.Connection, *, rodada_id: int | None = None
+) -> list[VereditoQADB]:
+    """Itens de uma rodada probabilística, inclusive pendências e não resposta.
+
+    Um conflito entre revisores só entra depois de adjudicado. Seleção dirigida é
+    excluída por definição da taxa populacional. Sem ID, usa a rodada probabilística
+    mais recente; rodadas diferentes nunca são somadas como se fossem uma população.
+    """
+    rows = conn.execute(
+        """
+        WITH ultimo AS (
+          SELECT j.*,
+                 ROW_NUMBER() OVER (
+                   PARTITION BY j.amostra_id ORDER BY j.criado_em DESC, j.id DESC
+                 ) AS ordem
+          FROM qa_julgamento j
+        )
+        SELECT a.id AS amostra_id, a.rodada_id, a.evento_id, a.estrato, a.peso,
+               a.populacao_estrato, a.tamanho_amostra_estrato, a.proposta_valor,
+               COALESCE(ad.valor_novo, u.valor_novo) AS valor_novo,
+               a.proposta_confianca, a.idioma, a.regiao, a.fonte, a.modelo,
+               a.prompt_versao, a.json_valido,
+               CASE WHEN ad.id IS NOT NULL THEN ad.resultado
+                    WHEN a.estado = 'precisa_adjudicacao' THEN 'precisa_adjudicacao'
+                    ELSE u.resultado END AS resultado
+        FROM amostra_qa a JOIN qa_rodada r ON r.id = a.rodada_id
+        LEFT JOIN ultimo u ON u.amostra_id = a.id AND u.ordem = 1
+        LEFT JOIN qa_adjudicacao ad ON ad.amostra_id = a.id
+        WHERE r.tipo = 'probabilistica'
+          AND r.id = COALESCE(
+            ?, (SELECT MAX(id) FROM qa_rodada WHERE tipo='probabilistica')
+          )
+        ORDER BY a.rodada_id, a.id
+        """,
+        (rodada_id,),
     ).fetchall()
     return [
         VereditoQADB(
+            amostra_id=row["amostra_id"],
+            rodada_id=row["rodada_id"],
             evento_id=row["evento_id"],
             estrato=row["estrato"],
-            peso=row["peso"],
-            correto=row["veredito"] == "correto",
+            peso=float(row["peso"] or 0.0),
+            resultado=row["resultado"],
+            populacao_estrato=row["populacao_estrato"],
+            tamanho_amostra_estrato=row["tamanho_amostra_estrato"],
+            proposta_valor=row["proposta_valor"],
+            valor_novo=row["valor_novo"],
+            proposta_confianca=row["proposta_confianca"],
+            idioma=row["idioma"],
+            regiao=row["regiao"],
+            fonte=row["fonte"],
+            modelo=row["modelo"],
+            prompt_versao=row["prompt_versao"],
+            json_valido=None if row["json_valido"] is None else bool(row["json_valido"]),
         )
         for row in rows
     ]
 
 
+@dataclass(frozen=True)
+class RodadaQADB:
+    id: int
+    tipo: str
+    tarefa: str
+    populacao_n: int
+    semente: int | None
+    politica_versao: str
+    criada_em: str
+    selecionados: int
+    revisados: int
+
+
+def listar_rodadas_qa(conn: sqlite3.Connection) -> list[RodadaQADB]:
+    rows = conn.execute(
+        """
+        SELECT r.id, r.tipo, r.tarefa, r.populacao_n, r.semente, r.politica_versao,
+               r.criada_em, COUNT(a.id) AS selecionados,
+               COUNT(a.id) FILTER (WHERE a.estado IN ('julgado','adjudicado')) AS revisados
+        FROM qa_rodada r LEFT JOIN amostra_qa a ON a.rodada_id=r.id
+        GROUP BY r.id ORDER BY r.id DESC
+        """
+    ).fetchall()
+    return [
+        RodadaQADB(
+            id=row["id"], tipo=row["tipo"], tarefa=row["tarefa"],
+            populacao_n=row["populacao_n"], semente=row["semente"],
+            politica_versao=row["politica_versao"], criada_em=row["criada_em"],
+            selecionados=row["selecionados"], revisados=row["revisados"],
+        )
+        for row in rows
+    ]
+
+
+@dataclass(frozen=True)
+class ItemFilaQADB:
+    id: int
+    rodada_id: int
+    evento_id: int
+    tarefa: str
+    tipo_rodada: str
+    estrato: str
+    proposta_valor: str | None
+    proposta_confianca: float | None
+    criterios_dirigidos: tuple[str, ...]
+    estado: str
+    versao: int
+    atribuido_a: str | None
+    sorteado_em: str
+    iniciado_em: str | None
+
+
+def fila_qa(conn: sqlite3.Connection, *, limit: int | None = None) -> list[ItemFilaQADB]:
+    sql = """
+        SELECT a.id, a.rodada_id, a.evento_id, r.tarefa, r.tipo AS tipo_rodada,
+               a.estrato, a.proposta_valor, a.proposta_confianca, a.criterios_dirigidos,
+               a.estado, a.versao, a.atribuido_a, a.sorteado_em, a.iniciado_em
+        FROM amostra_qa a JOIN qa_rodada r ON r.id = a.rodada_id
+        WHERE a.estado IN ('pendente','em_revisao','precisa_adjudicacao')
+        ORDER BY CASE a.estado WHEN 'precisa_adjudicacao' THEN 0 ELSE 1 END,
+                 a.sorteado_em, a.id
+    """
+    params: tuple[int, ...] = ()
+    if limit is not None:
+        sql += " LIMIT ?"
+        params = (limit,)
+    rows = conn.execute(sql, params).fetchall()
+    return [
+        ItemFilaQADB(
+            id=row["id"], rodada_id=row["rodada_id"], evento_id=row["evento_id"],
+            tarefa=row["tarefa"], tipo_rodada=row["tipo_rodada"], estrato=row["estrato"],
+            proposta_valor=row["proposta_valor"],
+            proposta_confianca=row["proposta_confianca"],
+            criterios_dirigidos=tuple(json.loads(row["criterios_dirigidos"])),
+            estado=row["estado"], versao=row["versao"], atribuido_a=row["atribuido_a"],
+            sorteado_em=row["sorteado_em"], iniciado_em=row["iniciado_em"],
+        )
+        for row in rows
+    ]
+
+
+def item_qa_do_evento(
+    conn: sqlite3.Connection, evento_id: int, *, revisor_id: str
+) -> ItemFilaQADB | None:
+    itens = [
+        item
+        for item in fila_qa(conn)
+        if item.evento_id == evento_id
+        and (
+            item.atribuido_a is None
+            or item.atribuido_a == revisor_id
+            or item.estado == "precisa_adjudicacao"
+        )
+    ]
+    return itens[0] if itens else None
+
+
+class ConflitoVersaoQA(Exception):
+    pass
+
+
+TIPOS_FEEDBACK_QA = frozenset(
+    {
+        "nao_acao_sindical", "categoria_errada", "data_inicio_errada", "data_fim_errada",
+        "pais_regiao_ausente_incorreto", "ator_alvo_incorreto", "evidencia_ausente",
+        "evidencia_fraca", "evidencia_deslocada", "documento_duplicado", "evento_duplicado",
+        "evento_deveria_agregado", "vinculo_campanha_correto",
+        "vinculo_campanha_incorreto", "caso_ambiguo", "codebook_insuficiente",
+    }
+)
+
+
+def registrar_feedback_correcao(
+    conn: sqlite3.Connection,
+    *,
+    evento_id: int,
+    autor_id: str,
+    tarefa: str,
+    tipos_erro: list[str],
+    valor_anterior: str | None,
+    valor_novo: str | None,
+    criado_em: str,
+    codebook_versao: str,
+    amostra_id: int | None = None,
+    julgamento_id: int | None = None,
+) -> None:
+    invalidos = set(tipos_erro) - TIPOS_FEEDBACK_QA
+    if invalidos:
+        raise ValueError(f"tipos de feedback desconhecidos: {sorted(invalidos)}")
+    if amostra_id is not None:
+        # O feedback descreve a saída efetivamente sorteada. Uma nova execução pode
+        # ter criado outra proposta para o mesmo evento entre sorteio e revisão.
+        proposta = conn.execute(
+            """
+            SELECT proposta_codificacao_id AS id, modelo, prompt_versao, schema_versao
+            FROM amostra_qa WHERE id=? AND evento_id=?
+            """,
+            (amostra_id, evento_id),
+        ).fetchone()
+    else:
+        proposta = conn.execute(
+            """
+            SELECT c.id, cd.rotulo AS modelo, c.prompt_versao, c.schema_versao
+            FROM codificacao c JOIN codificador cd ON cd.id=c.codificador_id
+            WHERE c.evento_id=? AND c.camada='A' AND cd.tipo='llm'
+            ORDER BY c.criado_em DESC, c.id DESC LIMIT 1
+            """,
+            (evento_id,),
+        ).fetchone()
+    for tipo_erro in dict.fromkeys(tipos_erro):
+        conn.execute(
+            """
+            INSERT INTO feedback_correcao
+              (evento_id, amostra_id, julgamento_id, proposta_codificacao_id, tarefa,
+               tipo_erro, valor_anterior, valor_novo, autor_id, criado_em, modelo_versao,
+               prompt_versao, schema_versao, codebook_versao)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                evento_id, amostra_id, julgamento_id,
+                None if proposta is None else proposta["id"], tarefa, tipo_erro,
+                valor_anterior, valor_novo, autor_id, criado_em,
+                None if proposta is None else proposta["modelo"],
+                None if proposta is None else proposta["prompt_versao"],
+                None if proposta is None else proposta["schema_versao"], codebook_versao,
+            ),
+        )
+
+
+def registrar_julgamento_qa(
+    conn: sqlite3.Connection,
+    *,
+    amostra_id: int,
+    revisor_id: str,
+    versao_esperada: int,
+    resultado: str,
+    valor_novo: str | None,
+    nota: str | None,
+    motivo_nao_resposta: str | None,
+    codebook_versao: str,
+    criado_em: str,
+    duracao_segundos: int | None,
+    tipos_erro: list[str],
+) -> int:
+    permitidos = {"correto", "incorreto", "parcial", "abstencao", "nao_avaliavel"}
+    if resultado not in permitidos:
+        raise ValueError(f"resultado de QA inválido: {resultado!r}")
+    item = conn.execute(
+        "SELECT * FROM amostra_qa WHERE id = ?", (amostra_id,)
+    ).fetchone()
+    if item is None:
+        raise ValueError(f"item de QA inexistente: {amostra_id}")
+    if item["atribuido_a"] is not None and item["atribuido_a"] != revisor_id:
+        raise ConflitoVersaoQA("item atribuído a outro revisor")
+
+    if motivo_nao_resposta == "precisa_adjudicacao":
+        proximo_estado = "precisa_adjudicacao"
+    elif resultado in {"abstencao", "nao_avaliavel"}:
+        proximo_estado = "nao_avaliavel"
+    else:
+        proximo_estado = "julgado"
+    cursor = conn.execute(
+        """
+        UPDATE amostra_qa
+        SET estado = ?, atribuido_a = COALESCE(atribuido_a, ?), revisado_em = ?, versao = versao + 1
+        WHERE id = ? AND versao = ?
+        """,
+        (proximo_estado, revisor_id, criado_em, amostra_id, versao_esperada),
+    )
+    if cursor.rowcount != 1:
+        raise ConflitoVersaoQA("o item de QA foi alterado por outra sessão")
+    julgamento = conn.execute(
+        """
+        INSERT INTO qa_julgamento
+          (amostra_id, revisor_id, resultado, motivo_nao_resposta, valor_anterior,
+           valor_novo, nota, codebook_versao, criado_em, duracao_segundos, versao_item)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            amostra_id, revisor_id, resultado, motivo_nao_resposta, item["proposta_valor"],
+            valor_novo, nota, codebook_versao, criado_em, duracao_segundos, versao_esperada,
+        ),
+    )
+    assert julgamento.lastrowid is not None
+    if tipos_erro:
+        registrar_feedback_correcao(
+            conn, evento_id=item["evento_id"], autor_id=revisor_id,
+            tarefa="categoria_repertorio", tipos_erro=tipos_erro,
+            valor_anterior=item["proposta_valor"], valor_novo=valor_novo,
+            criado_em=criado_em, codebook_versao=codebook_versao,
+            amostra_id=amostra_id, julgamento_id=julgamento.lastrowid,
+        )
+    divergencias = conn.execute(
+        """
+        SELECT COUNT(DISTINCT resultado || '|' || COALESCE(valor_novo, '')) AS n
+        FROM qa_julgamento
+        WHERE amostra_id=? AND resultado IN ('correto','incorreto','parcial')
+        """,
+        (amostra_id,),
+    ).fetchone()["n"]
+    if divergencias > 1:
+        conn.execute(
+            "UPDATE amostra_qa SET estado='precisa_adjudicacao' WHERE id=?",
+            (amostra_id,),
+        )
+    return julgamento.lastrowid
+
+
+def atribuir_item_qa(
+    conn: sqlite3.Connection,
+    *,
+    amostra_id: int,
+    revisor_id: str,
+    versao_esperada: int,
+    iniciado_em: str,
+) -> int:
+    """Atribui/reabre item com lock otimista, inclusive para segunda revisão."""
+    cursor = conn.execute(
+        """
+        UPDATE amostra_qa
+        SET atribuido_a=?, iniciado_em=?, estado='em_revisao', versao=versao+1
+        WHERE id=? AND versao=? AND estado<>'adjudicado'
+        """,
+        (revisor_id, iniciado_em, amostra_id, versao_esperada),
+    )
+    if cursor.rowcount != 1:
+        raise ConflitoVersaoQA("o item de QA foi alterado ou já adjudicado")
+    return versao_esperada + 1
+
+
+def adjudicar_item_qa(
+    conn: sqlite3.Connection,
+    *,
+    amostra_id: int,
+    adjudicador_id: str,
+    versao_esperada: int,
+    resultado: str,
+    valor_novo: str | None,
+    nota: str | None,
+    codebook_versao: str,
+    criada_em: str,
+) -> int:
+    if resultado not in {"correto", "incorreto", "parcial"}:
+        raise ValueError("adjudicação exige resultado avaliável")
+    julgamentos = [
+        row["id"]
+        for row in conn.execute(
+            "SELECT id FROM qa_julgamento WHERE amostra_id=? ORDER BY id", (amostra_id,)
+        )
+    ]
+    if not julgamentos:
+        raise ValueError("não há julgamentos para adjudicar")
+    cursor = conn.execute(
+        """
+        UPDATE amostra_qa
+        SET estado='adjudicado', atribuido_a=?, revisado_em=?, versao=versao+1
+        WHERE id=? AND versao=? AND estado='precisa_adjudicacao'
+        """,
+        (adjudicador_id, criada_em, amostra_id, versao_esperada),
+    )
+    if cursor.rowcount != 1:
+        raise ConflitoVersaoQA("o item não aguarda adjudicação ou mudou de versão")
+    adjudicacao = conn.execute(
+        """
+        INSERT INTO qa_adjudicacao
+          (amostra_id, adjudicador_id, resultado, valor_novo, julgamentos_origem,
+           nota, codebook_versao, criada_em)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            amostra_id, adjudicador_id, resultado, valor_novo,
+            json.dumps(julgamentos), nota, codebook_versao, criada_em,
+        ),
+    )
+    assert adjudicacao.lastrowid is not None
+    return adjudicacao.lastrowid
+
+
 def inserir_amostra_qa(
     conn: sqlite3.Connection, *, evento_id: int, estrato: str, peso: float, sorteado_em: str
 ) -> None:
-    conn.execute(
-        "INSERT OR IGNORE INTO amostra_qa (evento_id, estrato, peso, sorteado_em) "
-        "VALUES (?, ?, ?, ?)",
-        (evento_id, estrato, peso, sorteado_em),
+    """Compatibilidade para consumidores antigos: cria uma rodada explícita unitária."""
+    populacao = populacao_qa(conn)
+    origem = next((p for p in populacao if p.evento_id == evento_id), None)
+    if origem is None:
+        raise ValueError("evento não pertence à população de QA atual")
+    criar_rodada_qa(
+        conn, tipo="probabilistica", tarefa="categoria_repertorio", populacao=populacao,
+        itens=[ItemSorteado(evento_id=evento_id, estrato=estrato, peso=peso,
+                            probabilidade_inclusao=1.0 / peso, proposta_id=origem.proposta_id)],
+        semente=0, politica_versao="compatibilidade", criada_em=sorteado_em,
+        criada_por="sistema:compatibilidade",
     )
 
 
@@ -1630,10 +2488,125 @@ def registrar_veredito_qa(
     revisado_em: str,
     nota: str | None = None,
 ) -> None:
-    conn.execute(
-        "UPDATE amostra_qa SET veredito = ?, revisado_em = ?, nota = ? WHERE evento_id = ?",
-        (veredito, revisado_em, nota, evento_id),
+    """Compatibilidade: registra no item pendente mais recente do evento."""
+    item = conn.execute(
+        "SELECT id, versao FROM amostra_qa WHERE evento_id=? AND estado='pendente' "
+        "ORDER BY id DESC LIMIT 1", (evento_id,)
+    ).fetchone()
+    if item is None:
+        raise ValueError("evento não tem item de QA pendente")
+    registrar_julgamento_qa(
+        conn, amostra_id=item["id"], revisor_id="sistema:migracao-011",
+        versao_esperada=item["versao"], resultado=veredito, valor_novo=None,
+        nota=nota, motivo_nao_resposta=None, codebook_versao="desconhecida",
+        criado_em=revisado_em, duracao_segundos=None, tipos_erro=[],
     )
+
+
+@dataclass(frozen=True)
+class SaudeFilaQADB:
+    pendentes: int
+    pendentes_mais_7d: int
+    pendentes_mais_30d: int
+    chegadas_7d: int
+    conclusoes_7d: int
+    mediana_segundos: float | None
+    p95_segundos: float | None
+    minutos_por_decisao_util: float | None
+
+
+def saude_fila_qa(conn: sqlite3.Connection, *, agora: str) -> SaudeFilaQADB:
+    row = conn.execute(
+        """
+        SELECT COUNT(*) FILTER (WHERE estado IN
+                 ('pendente','em_revisao','precisa_adjudicacao')) AS pendentes,
+               COUNT(*) FILTER (WHERE estado IN
+                 ('pendente','em_revisao','precisa_adjudicacao')
+                 AND julianday(?) - julianday(sorteado_em) >= 7) AS mais_7d,
+               COUNT(*) FILTER (WHERE estado IN
+                 ('pendente','em_revisao','precisa_adjudicacao')
+                 AND julianday(?) - julianday(sorteado_em) >= 30) AS mais_30d,
+               COUNT(*) FILTER (WHERE julianday(?) - julianday(sorteado_em) < 7) AS chegadas_7d,
+               COUNT(*) FILTER (WHERE revisado_em IS NOT NULL
+                 AND julianday(?) - julianday(revisado_em) < 7) AS conclusoes_7d
+        FROM amostra_qa
+        """,
+        (agora, agora, agora, agora),
+    ).fetchone()
+    duracoes = [
+        float(r["duracao_segundos"])
+        for r in conn.execute(
+            "SELECT duracao_segundos FROM qa_julgamento WHERE duracao_segundos IS NOT NULL "
+            "ORDER BY duracao_segundos"
+        )
+    ]
+
+    def _percentil(p: float) -> float | None:
+        if not duracoes:
+            return None
+        posicao = (len(duracoes) - 1) * p
+        inferior = int(posicao)
+        superior = min(inferior + 1, len(duracoes) - 1)
+        fracao = posicao - inferior
+        return duracoes[inferior] * (1 - fracao) + duracoes[superior] * fracao
+
+    uteis = [
+        float(r["duracao_segundos"])
+        for r in conn.execute(
+            "SELECT duracao_segundos FROM qa_julgamento "
+            "WHERE resultado IN ('correto','incorreto','parcial') AND duracao_segundos IS NOT NULL"
+        )
+    ]
+    return SaudeFilaQADB(
+        pendentes=int(row["pendentes"] or 0),
+        pendentes_mais_7d=int(row["mais_7d"] or 0),
+        pendentes_mais_30d=int(row["mais_30d"] or 0),
+        chegadas_7d=int(row["chegadas_7d"] or 0),
+        conclusoes_7d=int(row["conclusoes_7d"] or 0),
+        mediana_segundos=_percentil(0.5),
+        p95_segundos=_percentil(0.95),
+        minutos_por_decisao_util=(sum(uteis) / len(uteis) / 60 if uteis else None),
+    )
+
+
+@dataclass(frozen=True)
+class ExemploFeedbackQADB:
+    evento_id: int
+    tipo_erro: str
+    tarefa: str
+    valor_anterior: str | None
+    valor_novo: str | None
+    criado_em: str
+
+
+def exemplos_feedback(
+    conn: sqlite3.Connection, *, limit: int = 25, tipo_erro: str | None = None
+) -> list[ExemploFeedbackQADB]:
+    rows = conn.execute(
+        """
+        SELECT evento_id, tipo_erro, tarefa, valor_anterior, valor_novo, criado_em
+        FROM feedback_correcao
+        WHERE (? IS NULL OR tipo_erro = ?)
+        ORDER BY criado_em DESC, id DESC LIMIT ?
+        """,
+        (tipo_erro, tipo_erro, limit),
+    ).fetchall()
+    return [
+        ExemploFeedbackQADB(
+            evento_id=row["evento_id"], tipo_erro=row["tipo_erro"], tarefa=row["tarefa"],
+            valor_anterior=row["valor_anterior"], valor_novo=row["valor_novo"],
+            criado_em=row["criado_em"],
+        )
+        for row in rows
+    ]
+
+
+def contagem_taxonomia_feedback(conn: sqlite3.Connection) -> list[tuple[str, int]]:
+    rows = conn.execute(
+        "SELECT tipo_erro, COUNT(*) AS n FROM feedback_correcao "
+        "GROUP BY tipo_erro ORDER BY n DESC, tipo_erro"
+    ).fetchall()
+    return [(row["tipo_erro"], row["n"]) for row in rows]
 
 
 def listar_codificadores(conn: sqlite3.Connection) -> list[CodificadorDB]:
@@ -1655,12 +2628,16 @@ class RunDB:
     concluido_em: str | None
     status: str
     custo_usd: float
+    tentativa: int
+    retry_de_run_id: int | None
+    ultimo_estagio: str | None
 
 
 def ultimos_runs(conn: sqlite3.Connection, *, limit: int = 10) -> list[RunDB]:
     rows = conn.execute(
         """
         SELECT r.id, r.comando, r.iniciado_em, r.concluido_em, r.status,
+          r.tentativa, r.retry_de_run_id, r.ultimo_estagio,
           COALESCE((SELECT SUM(custo_usd) FROM llm_call WHERE run_id = r.id), 0.0) AS custo_usd
         FROM run r ORDER BY r.iniciado_em DESC LIMIT ?
         """,
@@ -1674,6 +2651,9 @@ def ultimos_runs(conn: sqlite3.Connection, *, limit: int = 10) -> list[RunDB]:
             concluido_em=row["concluido_em"],
             status=row["status"],
             custo_usd=row["custo_usd"],
+            tentativa=row["tentativa"],
+            retry_de_run_id=row["retry_de_run_id"],
+            ultimo_estagio=row["ultimo_estagio"],
         )
         for row in rows
     ]
@@ -1891,3 +2871,224 @@ def carregar_calibracao(conn: sqlite3.Connection, alvo: str) -> CalibracaoDB | N
         ece=row["ece"],
         treinada_em=row["treinada_em"],
     )
+
+
+@dataclass(frozen=True)
+class ParCalibracaoEscopoDB:
+    evento_id: int
+    confianca: float
+    acertou: bool
+    modelo_versao: str
+    prompt_versao: str
+    schema_versao: str
+    codebook_versao: str
+
+
+def pares_calibracao_repertorio_versionados(
+    conn: sqlite3.Connection,
+) -> list[ParCalibracaoEscopoDB]:
+    """Pares com o escopo completo exigido pelo gate M3.5."""
+    rows = conn.execute(
+        """
+        WITH ultima_llm AS (
+          SELECT c.evento_id, c.valor, c.confianca, c.codebook_versao,
+                 c.prompt_versao, c.schema_versao,
+                 cd.rotulo AS modelo_versao,
+                 ROW_NUMBER() OVER (
+                   PARTITION BY c.evento_id ORDER BY c.criado_em DESC, c.id DESC
+                 ) AS ordem
+          FROM codificacao c JOIN codificador cd ON cd.id = c.codificador_id
+          WHERE c.camada = 'A' AND cd.tipo = 'llm' AND c.confianca IS NOT NULL
+        ), ultima_humana AS (
+          SELECT c.evento_id, c.valor,
+                 ROW_NUMBER() OVER (
+                   PARTITION BY c.evento_id ORDER BY c.criado_em DESC, c.id DESC
+                 ) AS ordem
+          FROM codificacao c JOIN codificador cd ON cd.id = c.codificador_id
+          WHERE c.camada = 'A' AND cd.tipo = 'humano'
+        )
+        SELECT e.id AS evento_id, l.confianca, (l.valor = h.valor) AS acertou,
+               l.modelo_versao, l.codebook_versao,
+               COALESCE(l.prompt_versao, 'desconhecida') AS prompt_versao,
+               COALESCE(l.schema_versao, 'desconhecida') AS schema_versao
+        FROM evento e
+        JOIN ultima_llm l ON l.evento_id=e.id AND l.ordem=1
+        JOIN ultima_humana h ON h.evento_id=e.id AND h.ordem=1
+        WHERE e.status_verificacao='ratificado'
+        ORDER BY e.id
+        """
+    ).fetchall()
+    return [
+        ParCalibracaoEscopoDB(
+            evento_id=row["evento_id"], confianca=float(row["confianca"]),
+            acertou=bool(row["acertou"]), modelo_versao=row["modelo_versao"],
+            prompt_versao=row["prompt_versao"], schema_versao=row["schema_versao"],
+            codebook_versao=row["codebook_versao"],
+        )
+        for row in rows
+    ]
+
+
+@dataclass(frozen=True)
+class CalibracaoVersionadaDB:
+    id: int
+    alvo: str
+    dataset_versao: str
+    modelo_versao: str
+    prompt_versao: str
+    schema_versao: str
+    codebook_versao: str
+    xs: tuple[float, ...]
+    ys: tuple[float, ...]
+    n_treino: int
+    n_validacao: int
+    brier_bruto: float | None
+    brier_calibrado: float | None
+    ece_bruto: float | None
+    ece_calibrado: float | None
+    estado: str
+    criada_em: str
+
+
+def salvar_calibracao_versionada(
+    conn: sqlite3.Connection,
+    *,
+    alvo: str,
+    dataset_versao: str,
+    modelo_versao: str,
+    prompt_versao: str,
+    schema_versao: str,
+    codebook_versao: str,
+    xs: list[float],
+    ys: list[float],
+    n_treino: int,
+    n_validacao: int,
+    brier_bruto: float,
+    brier_calibrado: float,
+    ece_bruto: float,
+    ece_calibrado: float,
+    aprovada: bool,
+    criada_em: str,
+) -> int:
+    """Insere artefato imutável e ativa somente uma versão aprovada."""
+    existente = conn.execute(
+        """
+        SELECT id, estado FROM calibracao_versao
+        WHERE alvo=? AND dataset_versao=? AND modelo_versao=? AND prompt_versao=?
+          AND schema_versao=? AND codebook_versao=?
+        """,
+        (
+            alvo, dataset_versao, modelo_versao, prompt_versao,
+            schema_versao, codebook_versao,
+        ),
+    ).fetchone()
+    estado_esperado = "aprovada" if aprovada else "reprovada"
+    if existente is not None:
+        if existente["estado"] != estado_esperado:
+            raise ValueError("o mesmo dataset/escopo já foi registrado com outro resultado")
+        calibracao_id = int(existente["id"])
+        if aprovada:
+            conn.execute(
+                """
+                INSERT INTO calibracao_ativa
+                  (alvo, modelo_versao, prompt_versao, schema_versao, codebook_versao,
+                   calibracao_id, ativada_em)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (alvo, modelo_versao, prompt_versao, schema_versao, codebook_versao)
+                DO UPDATE SET calibracao_id=excluded.calibracao_id,
+                              ativada_em=excluded.ativada_em
+                """,
+                (
+                    alvo, modelo_versao, prompt_versao, schema_versao, codebook_versao,
+                    calibracao_id, criada_em,
+                ),
+            )
+        return calibracao_id
+    cursor = conn.execute(
+        """
+        INSERT INTO calibracao_versao
+          (alvo, dataset_versao, modelo_versao, prompt_versao, schema_versao,
+           codebook_versao, xs, ys, n_treino, n_validacao, brier_bruto,
+           brier_calibrado, ece_bruto, ece_calibrado, estado, criada_em)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            alvo, dataset_versao, modelo_versao, prompt_versao, schema_versao,
+            codebook_versao, json.dumps(xs), json.dumps(ys), n_treino, n_validacao,
+            brier_bruto, brier_calibrado, ece_bruto, ece_calibrado,
+            "aprovada" if aprovada else "reprovada", criada_em,
+        ),
+    )
+    assert cursor.lastrowid is not None
+    calibracao_id = cursor.lastrowid
+    if aprovada:
+        conn.execute(
+            """
+            INSERT INTO calibracao_ativa
+              (alvo, modelo_versao, prompt_versao, schema_versao, codebook_versao,
+               calibracao_id, ativada_em)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (alvo, modelo_versao, prompt_versao, schema_versao, codebook_versao)
+            DO UPDATE SET calibracao_id=excluded.calibracao_id, ativada_em=excluded.ativada_em
+            """,
+            (
+                alvo, modelo_versao, prompt_versao, schema_versao, codebook_versao,
+                calibracao_id, criada_em,
+            ),
+        )
+    return calibracao_id
+
+
+def carregar_calibracao_aprovada(
+    conn: sqlite3.Connection,
+    *,
+    alvo: str,
+    modelo_versao: str,
+    prompt_versao: str,
+    schema_versao: str,
+    codebook_versao: str,
+) -> CalibracaoVersionadaDB | None:
+    row = conn.execute(
+        """
+        SELECT cv.* FROM calibracao_ativa ca
+        JOIN calibracao_versao cv ON cv.id=ca.calibracao_id
+        WHERE ca.alvo=? AND ca.modelo_versao=? AND ca.prompt_versao=?
+          AND ca.schema_versao=? AND ca.codebook_versao=? AND cv.estado='aprovada'
+        """,
+        (alvo, modelo_versao, prompt_versao, schema_versao, codebook_versao),
+    ).fetchone()
+    if row is None:
+        return None
+    return CalibracaoVersionadaDB(
+        id=row["id"], alvo=row["alvo"], dataset_versao=row["dataset_versao"],
+        modelo_versao=row["modelo_versao"], prompt_versao=row["prompt_versao"],
+        schema_versao=row["schema_versao"], codebook_versao=row["codebook_versao"],
+        xs=tuple(float(v) for v in json.loads(row["xs"])),
+        ys=tuple(float(v) for v in json.loads(row["ys"])),
+        n_treino=row["n_treino"], n_validacao=row["n_validacao"],
+        brier_bruto=row["brier_bruto"], brier_calibrado=row["brier_calibrado"],
+        ece_bruto=row["ece_bruto"], ece_calibrado=row["ece_calibrado"],
+        estado=row["estado"], criada_em=row["criada_em"],
+    )
+
+
+def listar_calibracoes_versionadas(conn: sqlite3.Connection) -> list[CalibracaoVersionadaDB]:
+    rows = conn.execute(
+        "SELECT * FROM calibracao_versao ORDER BY criada_em DESC, id DESC"
+    ).fetchall()
+    resultado: list[CalibracaoVersionadaDB] = []
+    for row in rows:
+        resultado.append(
+            CalibracaoVersionadaDB(
+                id=row["id"], alvo=row["alvo"], dataset_versao=row["dataset_versao"],
+                modelo_versao=row["modelo_versao"], prompt_versao=row["prompt_versao"],
+                schema_versao=row["schema_versao"], codebook_versao=row["codebook_versao"],
+                xs=tuple(float(v) for v in json.loads(row["xs"])),
+                ys=tuple(float(v) for v in json.loads(row["ys"])),
+                n_treino=row["n_treino"], n_validacao=row["n_validacao"],
+                brier_bruto=row["brier_bruto"], brier_calibrado=row["brier_calibrado"],
+                ece_bruto=row["ece_bruto"], ece_calibrado=row["ece_calibrado"],
+                estado=row["estado"], criada_em=row["criada_em"],
+            )
+        )
+    return resultado

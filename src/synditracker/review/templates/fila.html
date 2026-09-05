@@ -4,14 +4,14 @@
   <div class="page-head">
     <div>
       <h1>Fila de revisão</h1>
-      <p>Ordenada por confiança × impacto — países pesam mais que volume de documentos.</p>
+      <p>Ordenada por prioridade de revisão: confiança declarada pelo modelo × impacto.</p>
     </div>
   </div>
 
   <div class="funnel" style="margin-bottom: var(--space-5)">
     <div class="funnel-step"><span class="n">{{ funil.documentos_coletados }}</span><span class="label">Coletados</span></div>
-    <div class="funnel-step"><span class="n">{{ funil.passaram_tier0 }}</span><span class="label">Passaram Tier 0</span></div>
-    <div class="funnel-step"><span class="n">{{ funil.relevantes_tier1 }}</span><span class="label">Relevantes Tier 1</span></div>
+    <div class="funnel-step"><span class="n">{{ funil.passaram_tier0 }}</span><span class="label">Passaram na seleção inicial</span></div>
+    <div class="funnel-step"><span class="n">{{ funil.relevantes_tier1 }}</span><span class="label">Classificados como relevantes</span></div>
     <div class="funnel-step"><span class="n">{{ funil.viraram_evento }}</span><span class="label">Viraram evento</span></div>
     <div class="funnel-step"><span class="n">{{ funil.eventos_ratificados }}/{{ funil.eventos_total }}</span><span class="label">Eventos ratificados</span></div>
     <div class="funnel-step"><span class="n">{{ funil.campanhas_ratificadas }}/{{ funil.campanhas_total }}</span><span class="label">Campanhas ratificadas</span></div>
@@ -21,7 +21,26 @@
     <a href="/fila?estagio=todos" class="{{ 'active' if estagio == 'todos' }}">Tudo</a>
     <a href="/fila?estagio=eventos" class="{{ 'active' if estagio == 'eventos' }}">Só eventos <span class="badge-count">{{ eventos|length if estagio != 'campanhas' else '' }}</span></a>
     <a href="/fila?estagio=campanhas" class="{{ 'active' if estagio == 'campanhas' }}">Só campanhas <span class="badge-count">{{ campanhas|length if estagio != 'eventos' else '' }}</span></a>
+    <a href="/fila?estagio=qa" class="{{ 'active' if estagio == 'qa' }}">QA amostral <span class="badge-count">{{ qa|length if estagio in ('todos','qa') else '' }}</span></a>
   </div>
+
+  {% if qa %}
+  <h2 style="margin-bottom: var(--space-3)">Avaliação de qualidade</h2>
+  <div class="card card-list" style="margin-bottom: var(--space-5)">
+    {% for item in qa %}
+    <div class="queue-row" style="border-left-color: {{ 'var(--warn)' if item.estado == 'precisa_adjudicacao' else 'var(--accent)' }}">
+      <div>
+        <div class="titulo"><a href="/eventos/{{ item.evento_id }}">{{ item.proposta_valor|rotulo_a }}</a></div>
+        <div class="meta">rodada #{{ item.rodada_id }} · {{ item.tipo_rodada }} · <span class="mono">{{ item.estrato }}</span></div>
+        {% if item.criterios_dirigidos %}<div class="meta">sinais: {{ item.criterios_dirigidos|join(', ') }}</div>{% endif %}
+      </div>
+      <span class="pill pill--{{ 'incerto' if item.estado == 'precisa_adjudicacao' else 'proposto' }}">{{ item.estado }}</span>
+      <span class="num">{{ item.tarefa }}</span>
+      <div class="prioridade">proposta exata<span class="num">#{{ item.id }} · v{{ item.versao }}</span></div>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
 
   {% if campanhas %}
   <h2 style="margin-bottom: var(--space-3)">Campanhas propostas</h2>
@@ -36,7 +55,7 @@
       </div>
       <span class="pill pill--proposto">proposto</span>
       <span class="num">{{ c.n_paises }} país(es)</span>
-      <div class="prioridade">prioridade<span class="num">{{ "%.2f"|format(c.prioridade) }}</span></div>
+      <div class="prioridade" title="Prioridade de revisão = indicador de triagem × (3 × países + eventos). É uma ordem de trabalho, não uma segunda medida de confiança.">prioridade de revisão<span class="num">{{ "%.2f"|format(c.prioridade) }}</span></div>
     </div>
     {% endfor %}
   </div>
@@ -53,14 +72,14 @@
       </div>
       <span class="pill pill--proposto">proposto</span>
       <span class="num">{{ e.n_paises }} país(es)</span>
-      <div class="prioridade">confiança {{ "%.0f"|format((e.confianca_pipeline or 0.5) * 100) }}%
-        <span class="num">{{ "%.2f"|format(e.prioridade) }}</span></div>
+      <div class="prioridade" title="Prioridade de revisão = confiança declarada pelo modelo × (3 × países + documentos).">confiança declarada pelo modelo {{ "%.0f"|format((e.confianca_pipeline or 0.5) * 100) }}%
+        <span class="num">prioridade {{ "%.2f"|format(e.prioridade) }}</span></div>
     </div>
     {% endfor %}
   </div>
   {% endif %}
 
-  {% if not eventos and not campanhas %}
-  <div class="card"><p class="empty-note">Fila vazia — nada em status "proposto" para revisar agora.</p></div>
+  {% if not eventos and not campanhas and not qa %}
+  <div class="card"><p class="empty-note">Nada aguardando revisão agora. A base ainda contém {{ funil.eventos_total }} evento(s) e {{ funil.campanhas_total }} campanha(s) em todos os estados.</p></div>
   {% endif %}
 {% endblock %}

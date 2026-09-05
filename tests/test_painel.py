@@ -55,6 +55,18 @@ def test_qualidade_com_banco_vazio_mostra_sem_amostra(client: TestClient) -> Non
     assert "sem dados" in resposta.text.lower() or "Nenhuma amostra" in resposta.text
 
 
+def test_fila_dirigida_nao_seleciona_rodada_como_estimativa(client: TestClient) -> None:
+    resposta = client.post(
+        "/painel/qualidade/amostrar",
+        data={"tipo": "dirigida", "semente": "42"},
+        follow_redirects=False,
+    )
+
+    assert resposta.status_code == 303
+    assert "rodada_criada=" in resposta.headers["location"]
+    assert "?rodada=" not in resposta.headers["location"]
+
+
 def test_qualidade_reproduz_mesmo_alpha_de_concordancia(
     client: TestClient, settings: Settings
 ) -> None:

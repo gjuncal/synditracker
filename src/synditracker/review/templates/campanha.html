@@ -39,7 +39,7 @@
     <div>
       <div class="card">
         <h3>Decisão da campanha</h3>
-        <p style="font-size: 0.82rem">Único lugar do sistema que grava <span class="mono">e_transnacional</span> — nunca o pipeline.</p>
+        <p style="font-size: 0.82rem">Só uma pessoa revisora confirma se a campanha é transnacional; a coleta automática nunca toma essa decisão.</p>
         <form method="post" action="/campanhas/{{ campanha.id }}/ratificar">
           <label class="checkbox" style="margin-bottom: var(--space-3)">
             <input type="checkbox" name="e_transnacional" {{ "checked" if campanha.e_transnacional or (campanha.e_transnacional is none and campanha.corpo_coordenador_nome) }} />

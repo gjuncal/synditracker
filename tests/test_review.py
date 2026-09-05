@@ -15,6 +15,7 @@ from synditracker.db import repo
 from synditracker.db.connection import connect
 from synditracker.db.migrate import apply_migrations
 from synditracker.review.app import create_app
+from synditracker.sample import service as qa_service
 from synditracker.settings import Settings, get_settings
 
 
@@ -501,3 +502,98 @@ def test_tela_do_evento_mostra_nota_e_campo_de_evidencia(
     assert "justificativa visível na tela" in r.text
     assert 'name="span_documento_id"' in r.text
     assert f'data-documento-id="{seeded["documento_id"]}"' in r.text
+
+
+def test_mesmo_ato_grava_ratificacao_e_julgamento_qa_separados(
+    client: TestClient, settings: Settings, seeded: dict[str, int]
+) -> None:
+    conn = connect(settings.resolved_db_path)
+    try:
+        qa_service.criar_rodada(
+            conn, tipo="probabilistica", semente=42, criada_em=_agora(),
+            criada_por="humano:teste",
+        )
+        item = repo.fila_qa(conn)[0]
+    finally:
+        conn.close()
+
+    pagina = client.get(f"/eventos/{seeded['evento_id']}")
+    assert "Item de QA" in pagina.text
+    resposta = client.post(
+        f"/eventos/{seeded['evento_id']}/ratificar",
+        data={
+            "acao": "ratificar",
+            "tipo_repertorio": "campanha_denuncia",
+            "qa_item_id": str(item.id),
+            "qa_versao": str(item.versao),
+            "resultado_qa": "incorreto",
+            "duracao_segundos": "75",
+            "tipos_feedback": "categoria_errada",
+        },
+        follow_redirects=False,
+    )
+    assert resposta.status_code == 303
+    assert resposta.headers["location"] == "/fila?estagio=qa"
+    conn = connect(settings.resolved_db_path)
+    try:
+        evento = repo.obter_evento(conn, seeded["evento_id"])
+        assert evento is not None and evento.status_verificacao == "ratificado"
+        veredito = repo.amostra_qa_vereditos(conn)[0]
+        assert veredito.resultado == "incorreto"
+        assert veredito.proposta_valor == "greve_total"
+        assert veredito.valor_novo == "campanha_denuncia"
+        assert repo.exemplos_feedback(conn)[0].tipo_erro == "categoria_errada"
+    finally:
+        conn.close()
+
+    qualidade = client.get("/painel/qualidade")
+    assert qualidade.status_code == 200
+    assert "corte=estrato" in qualidade.text
+    assert "corte=matriz" in qualidade.text
+    assert "tipo_feedback=categoria_errada" in qualidade.text
+
+
+def test_qa_idioma_nao_avaliavel_nao_ratifica_evento(
+    client: TestClient, settings: Settings, seeded: dict[str, int]
+) -> None:
+    conn = connect(settings.resolved_db_path)
+    try:
+        qa_service.criar_rodada(
+            conn, tipo="probabilistica", semente=42, criada_em=_agora(),
+            criada_por="humano:teste",
+        )
+        item = repo.fila_qa(conn)[0]
+    finally:
+        conn.close()
+    resposta = client.post(
+        f"/eventos/{seeded['evento_id']}/ratificar",
+        data={
+            "acao": "qa_idioma", "tipo_repertorio": "greve_total",
+            "qa_item_id": str(item.id), "qa_versao": str(item.versao),
+        },
+        follow_redirects=False,
+    )
+    assert resposta.status_code == 303
+    conn = connect(settings.resolved_db_path)
+    try:
+        evento = repo.obter_evento(conn, seeded["evento_id"])
+        assert evento is not None and evento.status_verificacao == "proposto"
+        assert repo.amostra_qa_vereditos(conn)[0].resultado == "nao_avaliavel"
+    finally:
+        conn.close()
+
+
+def test_fila_troca_tiers_por_etapas_compreensiveis(client: TestClient) -> None:
+    resposta = client.get("/fila")
+    assert resposta.status_code == 200
+    assert "Passaram na seleção inicial" in resposta.text
+    assert "Classificados como relevantes" in resposta.text
+    assert "Passaram Tier 0" not in resposta.text
+
+
+def test_ajuda_define_confianca_prioridade_e_termos_tecnicos(client: TestClient) -> None:
+    resposta = client.get("/ajuda")
+    assert resposta.status_code == 200
+    assert "Confiança declarada pelo modelo" in resposta.text
+    assert "Prioridade de revisão" in resposta.text
+    assert "span” é apenas o nome técnico" in resposta.text

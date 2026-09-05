@@ -23,6 +23,7 @@ class RodapeProveniencia:
     propostos_maquina: int
     novidade: int
     incerto: int
+    legado: int
     taxa_erro_medida: float | None
     ic_erro: tuple[float, float] | None
     n_amostra_qa: int
@@ -31,12 +32,8 @@ class RodapeProveniencia:
 def rodape_de_eventos(
     conn: sqlite3.Connection, *, relatorio_qa: RelatorioQA | None = None
 ) -> RodapeProveniencia:
-    """`v_proveniencia` já resolve `COALESCE(rota, 'humano')` — evento sem `rota`
-    setada (todo o backlog pré-M2.7) conta como humano, porque era exatamente o que
-    o pipeline antigo fazia: tudo ia para a fila de revisão."""
-    rows = conn.execute(
-        "SELECT rota, status_verificacao, SUM(n) AS n FROM v_proveniencia GROUP BY rota"
-    ).fetchall()
+    """`rota` ausente é legado/desconhecido, nunca evidência de revisão humana."""
+    rows = conn.execute("SELECT rota, status_verificacao, n FROM v_proveniencia").fetchall()
 
     por_rota: dict[str, int] = {}
     ratificados = 0
@@ -50,16 +47,20 @@ def rodape_de_eventos(
     taxa_erro = None
     ic = None
     if relatorio_qa is not None:
-        n_amostra = sum(e.n_amostrado for e in relatorio_qa.por_estrato)
+        n_amostra = relatorio_qa.n_respondido
         if n_amostra > 0:
             taxa_erro = relatorio_qa.taxa_erro_geral_ponderada
+            ic = relatorio_qa.ic_95_geral
 
     return RodapeProveniencia(
         total=total,
         ratificados_humano=ratificados,
-        propostos_maquina=por_rota.get("proposto", 0),
+        # A migração 008 normaliza `proposto` para `maquina` na view. Aceitar o nome
+        # antigo mantém a leitura segura de um banco aberto durante a migração.
+        propostos_maquina=por_rota.get("maquina", por_rota.get("proposto", 0)),
         novidade=por_rota.get("novidade", 0),
         incerto=por_rota.get("incerto", 0),
+        legado=por_rota.get("legado", 0),
         taxa_erro_medida=taxa_erro,
         ic_erro=ic,
         n_amostra_qa=n_amostra,
@@ -128,6 +129,7 @@ class ResumoVarredura:
     orcamento_fetches: int
     novos_para_revisao: int
     tokens_economizados: int
+    estado_metricas: str
 
 
 def ultima_varredura(conn: sqlite3.Connection) -> ResumoVarredura | None:
@@ -139,6 +141,7 @@ def ultima_varredura(conn: sqlite3.Connection) -> ResumoVarredura | None:
         fetches=row["fetches"], orcamento_fetches=row["orcamento_fetches"],
         novos_para_revisao=row["novos_para_revisao"],
         tokens_economizados=row["tokens_economizados"],
+        estado_metricas=row["estado_metricas"],
     )
 
 

@@ -38,7 +38,19 @@
     <div>
       <div class="card">
         <h3>Camada A — repertório</h3>
+        {% if item_qa %}
+        <div class="qa-callout">
+          <strong>Item de QA · rodada #{{ item_qa.rodada_id }}</strong>
+          <span>{{ item_qa.tipo_rodada }} · {{ item_qa.tarefa }} · estrato <span class="mono">{{ item_qa.estrato }}</span></span>
+          <small>Esta avaliação mede a proposta exata “{{ item_qa.proposta_valor|rotulo_a }}”; ela é registrada separadamente da ratificação operacional.</small>
+        </div>
+        {% endif %}
         <form method="post" action="/eventos/{{ evento.id }}/ratificar" id="form-ratificar">
+          {% if item_qa %}
+          <input type="hidden" name="qa_item_id" value="{{ item_qa.id }}" />
+          <input type="hidden" name="qa_versao" value="{{ item_qa.versao }}" />
+          <input type="hidden" name="duracao_segundos" value="" />
+          {% endif %}
           <div class="field">
             <label for="tipo_repertorio">Tipo de ação</label>
             <select name="tipo_repertorio" id="tipo_repertorio">
@@ -59,10 +71,55 @@
             <input type="hidden" name="span_fim" />
             <button type="button" id="evidencia-limpar" class="btn-ghost" hidden>limpar seleção</button>
           </div>
+          {% if item_qa %}
+          <div class="field">
+            <label for="resultado_qa">Resultado da avaliação</label>
+            <select name="resultado_qa" id="resultado_qa">
+              <option value="correto">Correto — proposta integralmente correta</option>
+              <option value="incorreto">Incorreto — proposta errada</option>
+              <option value="parcial">Parcial — há acerto, mas o campo não está integralmente correto</option>
+            </select>
+            <span class="ajuda">“Parcial” conta como erro da tarefa exata, mas permanece visível como categoria própria.</span>
+          </div>
+          {% endif %}
+          <fieldset class="feedback-grid">
+            <legend>Tipos de problema observados <span class="ajuda">marque todos os aplicáveis</span></legend>
+            {% for valor, rotulo in [
+              ('nao_acao_sindical','Não é ação sindical'),
+              ('categoria_errada','Categoria errada'),
+              ('data_inicio_errada','Data inicial errada'),
+              ('data_fim_errada','Data final errada'),
+              ('pais_regiao_ausente_incorreto','País/região ausente ou incorreto'),
+              ('ator_alvo_incorreto','Ator ou alvo incorreto'),
+              ('evidencia_ausente','Evidência ausente'),
+              ('evidencia_fraca','Evidência fraca'),
+              ('evidencia_deslocada','Evidência deslocada'),
+              ('documento_duplicado','Documento duplicado'),
+              ('evento_duplicado','Evento duplicado'),
+              ('evento_deveria_agregado','Evento deveria ser agregado'),
+              ('vinculo_campanha_correto','Vínculo de campanha correto'),
+              ('vinculo_campanha_incorreto','Vínculo de campanha incorreto'),
+              ('caso_ambiguo','Caso ambíguo'),
+              ('codebook_insuficiente','Codebook insuficiente')
+            ] %}
+            <label><input type="checkbox" name="tipos_feedback" value="{{ valor }}" /> {{ rotulo }}</label>
+            {% endfor %}
+          </fieldset>
           <div class="field-row">
+            {% if item_qa and item_qa.estado == 'precisa_adjudicacao' %}
+            <button type="submit" name="acao" value="adjudicar_final" class="btn-primary">Adjudicar decisão de QA</button>
+            {% else %}
             <button type="submit" name="acao" value="ratificar" class="btn-primary">Ratificar</button>
             <button type="submit" name="acao" value="rejeitar" class="btn-danger">Rejeitar</button>
+            {% endif %}
           </div>
+          {% if item_qa and item_qa.estado != 'precisa_adjudicacao' %}
+          <div class="field-row qa-nao-resposta">
+            <button type="submit" name="acao" value="qa_abster" class="btn-ghost">Evidência insuficiente</button>
+            <button type="submit" name="acao" value="qa_idioma" class="btn-ghost">Não avalio este idioma</button>
+            <button type="submit" name="acao" value="qa_adjudicar" class="btn-ghost">Precisa de adjudicação</button>
+          </div>
+          {% endif %}
         </form>
         {% if camada_a %}
         <div class="tag-list" style="margin-top: var(--space-4)">
@@ -71,7 +128,7 @@
             <span>{{ c.valor|rotulo_a }}</span>
             <span class="who">
               <span class="pill pill--{{ c.codificador_tipo }}">{{ c.codificador_tipo }}</span>
-              {{ c.codificador_id }}{% if c.confianca is not none %} · {{ "%.0f"|format(c.confianca * 100) }}%{% endif %}
+              {{ c.codificador_id }}{% if c.confianca is not none %} · confiança declarada pelo modelo: {{ "%.0f"|format(c.confianca * 100) }}%{% endif %}
             </span>
           </div>
           {% if c.nota %}<p class="cod-nota">{{ c.nota }}</p>{% endif %}
@@ -131,6 +188,11 @@
   (function () {
     var form = document.getElementById('form-ratificar');
     if (!form) return;
+    var inicioRevisao = Date.now();
+    form.addEventListener('submit', function () {
+      var duracao = form.querySelector('[name="duracao_segundos"]');
+      if (duracao) duracao.value = String(Math.max(0, Math.round((Date.now() - inicioRevisao) / 1000)));
+    });
     var campoDoc = form.querySelector('[name="span_documento_id"]');
     var campoIni = form.querySelector('[name="span_inicio"]');
     var campoFim = form.querySelector('[name="span_fim"]');

@@ -177,7 +177,15 @@ def executar(
                     break
                 if resultado.fetches >= orcamento_fetches:
                     break
+                iniciado = datetime.now(UTC)
+                antes = (
+                    resultado.fetches, resultado.candidatos, resultado.duplicados,
+                    resultado.erros, resultado.novos, resultado.passaram_tier0d,
+                )
                 progress(indice, len(alvos), _rotulo_do_alvo(alvo))
+                repo.tocar_varredura(
+                    conn, varredura_id, estagio="coletando", agora=iniciado.isoformat()
+                )
                 sucessos = _processar_alvo(
                     conn,
                     alvo,
@@ -191,6 +199,10 @@ def executar(
                 )
                 registrar_resultado(
                     conn, alvo.id, sucessos=sucessos, agora_iso=datetime.now(UTC).isoformat()
+                )
+                concluido = datetime.now(UTC)
+                _registrar_diagnostico_alvo(
+                    conn, varredura_id, alvo, provedor, iniciado, concluido, antes, resultado
                 )
                 progress(indice + 1, len(alvos), f"{resultado.novos} documento(s) novo(s)")
 
@@ -210,6 +222,11 @@ def executar(
             repo.finalizar_varredura(
                 conn, varredura_id, status="concluida", concluida_em=datetime.now(UTC).isoformat()
             )
+            # Valores que dependem do Sorter (LLM/evento/fila) seguem explicitamente
+            # parciais. A função lê o banco e pode rodar quantas vezes forem precisas.
+            repo.finalizar_metricas_varredura(
+                conn, varredura_id, agora=datetime.now(UTC).isoformat()
+            )
     except Exception:
         if not dry_run:
             repo.finalizar_varredura(
@@ -224,6 +241,55 @@ def executar(
                 fechar()
 
     return resultado
+
+
+def _registrar_diagnostico_alvo(
+    conn: sqlite3.Connection,
+    varredura_id: int,
+    alvo: Alvo,
+    provedor: ProvedorBusca,
+    iniciado: datetime,
+    concluido: datetime,
+    antes: tuple[int, int, int, int, int, int],
+    resultado: ResultadoVarredura,
+) -> None:
+    """Persiste uma observação do funil por consulta/alvo, sem texto de documentos."""
+    fetches, candidatos, duplicados, erros, novos, tier0 = antes
+    provider = provedor.nome
+    if isinstance(provedor, ProvedorEmCascata):
+        # A cascata expõe o contador de sucessos por provedor; o que cresceu nesta
+        # chamada identifica quem de fato respondeu, sem adivinhar pelo pedido.
+        provider = next(
+            (nome for nome, n in provedor.sucessos_por_provedor.items() if n > 0),
+            provedor.nome,
+        )
+    total_urls = max(0, resultado.candidatos - candidatos)
+    duplicadas = max(0, resultado.duplicados - duplicados)
+    erros_novos = max(0, resultado.erros - erros)
+    repo.registrar_diagnostico_varredura(
+        conn,
+        varredura_id=varredura_id,
+        alvo_id=alvo.id,
+        provedor=provider,
+        modalidade=alvo.modalidade,
+        idioma=alvo.idioma,
+        consulta_normalizada=alvo.chave if alvo.modalidade == "consulta" else None,
+        iniciado_em=iniciado.isoformat(),
+        concluido_em=concluido.isoformat(),
+        status="erro" if erros_novos else "ok",
+        latencia_ms=int((concluido - iniciado).total_seconds() * 1000),
+        resultados_retornados=total_urls,
+        urls_unicas=max(0, total_urls - duplicadas),
+        urls_duplicadas=duplicadas,
+        tentativas_fetch=max(0, resultado.fetches - fetches),
+        fetches_sucesso=max(0, resultado.fetches - fetches - erros_novos),
+        documentos_extraidos=max(0, resultado.novos - novos),
+        aprovados_tier0=max(0, resultado.passaram_tier0d - tier0),
+        erro_tipo="fetch_ou_provedor" if erros_novos else None,
+        provedor_suspenso=(
+            isinstance(provedor, ProvedorEmCascata) and provider in provedor.suspensos
+        ),
+    )
 
 
 def _processar_alvo(

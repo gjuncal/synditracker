@@ -53,6 +53,10 @@ class Settings(BaseSettings):
     # sobre qualidade.
     concorrencia_llm: int = Field(default=4, ge=1, le=16)
 
+    # Uma hora tolera chamadas lentas sem declarar uma execução viva como órfã. A
+    # recuperação só roda na inicialização da aplicação e nunca retoma a linha antiga.
+    execucao_ttl_segundos: int = Field(default=3600, ge=60)
+
     review_host: str = "127.0.0.1"
     review_port: int = 8420
 

@@ -5,6 +5,7 @@
   <span class="pill pill--llm">{{ rodape.propostos_maquina }} propostos (máquina)</span>
   {% if rodape.novidade %}<span class="pill pill--proposto">{{ rodape.novidade }} novidade</span>{% endif %}
   {% if rodape.incerto %}<span class="pill pill--rejeitado">{{ rodape.incerto }} incerto</span>{% endif %}
+  {% if rodape.legado %}<span class="pill">{{ rodape.legado }} origem desconhecida/legado</span>{% endif %}
   <span class="meta">
     {% if rodape.taxa_erro_medida is not none %}
       erro medido {{ "%.1f"|format(rodape.taxa_erro_medida * 100) }}% (amostra QA, n={{ rodape.n_amostra_qa }})

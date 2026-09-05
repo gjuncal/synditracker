@@ -50,11 +50,15 @@
           {% for r in runs %}
           <tr>
             <td class="mono">{{ r.iniciado_em[:16] }}</td>
-            <td>{{ r.comando }}</td>
+            <td>
+              {{ r.comando }}
+              {% if r.tentativa > 1 %}<span class="cta-custo">tentativa {{ r.tentativa }}</span>{% endif %}
+            </td>
             <td>
               {% if r.status == 'concluido' %}<span class="pill pill--ratificado">concluído</span>
               {% elif r.status == 'rodando' %}<span class="pill pill--rodando">rodando</span>
               {% elif r.status == 'cancelado' %}<span class="pill pill--proposto">cancelado</span>
+              {% elif r.status == 'interrompido' %}<span class="pill pill--proposto">interrompido</span>
               {% else %}<span class="pill pill--rejeitado">erro</span>{% endif %}
             </td>
             <td class="mono">{{ "US$ %.3f"|format(r.custo_usd) if r.custo_usd else "—" }}</td>

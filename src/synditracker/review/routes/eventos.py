@@ -85,6 +85,9 @@ def evento_detalhe(
     ctx = _evento_contexto(conn, evento_id)
     if ctx is None:
         raise HTTPException(status_code=404, detail="Evento não encontrado")
+    ctx["item_qa"] = repo.item_qa_do_evento(
+        conn, evento_id, revisor_id=request.app.state.codificador_id
+    )
     return get_templates(request).TemplateResponse(request, "evento.html", ctx)
 
 
@@ -131,6 +134,11 @@ def evento_ratificar(
     span_documento_id: int | None = Form(None),
     span_inicio: int | None = Form(None),
     span_fim: int | None = Form(None),
+    qa_item_id: int | None = Form(None),
+    qa_versao: int | None = Form(None),
+    resultado_qa: str | None = Form(None),
+    duracao_segundos: int | None = Form(None),
+    tipos_feedback: list[str] = Form([]),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> RedirectResponse:
     """`nota` e o span são o passo 1 do laço de aprendizado: sem eles a ratificação
@@ -140,36 +148,119 @@ def evento_ratificar(
     opcionais de propósito: exigir justificativa em toda ratificação encareceria o
     recurso escasso do projeto (decisão travada nº 8) para ganhar campo preenchido no
     grito."""
-    if repo.obter_evento(conn, evento_id) is None:
+    evento_antes = repo.obter_evento(conn, evento_id)
+    if evento_antes is None:
         raise HTTPException(status_code=404, detail="Evento não encontrado")
-    status_novo = "ratificado" if acao == "ratificar" else "rejeitado"
-    repo.ratificar_evento(conn, evento_id, status=status_novo, tipo_repertorio=tipo_repertorio)
-
     codebook = request.app.state.codebook
     codificador_id = request.app.state.codificador_id
-    # `.strip() or None`: NULL distingue "não justificou" de "abriu o campo e não
-    # escreveu nada" — sem isso a métrica de quantas correções têm justificativa conta
-    # string vazia como justificativa.
-    codificacao_id = repo.inserir_codificacao(
-        conn,
-        evento_id=evento_id,
-        camada="A",
-        valor=tipo_repertorio,
-        codificador_id=codificador_id,
-        codebook_versao=codebook.versao,
-        criado_em=agora(),
-        nota=nota.strip() or None,
-    )
-    span = _span_da_ratificacao(
-        conn, evento_id, documento_id=span_documento_id, inicio=span_inicio, fim=span_fim
-    )
-    if span is not None:
-        doc_id, inicio, fim, citacao = span
-        repo.inserir_codificacao_span(
-            conn, codificacao_id, documento_id=doc_id, span_inicio=inicio,
-            span_fim=fim, citacao=citacao,
+    instante = agora()
+    item_qa = repo.item_qa_do_evento(conn, evento_id, revisor_id=codificador_id)
+    if qa_item_id is not None and (item_qa is None or item_qa.id != qa_item_id):
+        raise HTTPException(status_code=409, detail="o item de QA não está disponível nesta sessão")
+
+    if acao not in {
+        "ratificar", "rejeitar", "qa_abster", "qa_idioma", "qa_adjudicar",
+        "adjudicar_final",
+    }:
+        raise HTTPException(status_code=400, detail="ação de revisão inválida")
+    somente_qa = acao.startswith("qa_") or acao == "adjudicar_final"
+    if somente_qa and item_qa is None:
+        raise HTTPException(status_code=400, detail="o evento não possui item de QA pendente")
+
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if not somente_qa:
+            status_novo = "ratificado" if acao == "ratificar" else "rejeitado"
+            repo.ratificar_evento(
+                conn, evento_id, status=status_novo, tipo_repertorio=tipo_repertorio
+            )
+            # `.strip() or None`: NULL distingue ausência de justificativa de vazio.
+            codificacao_id = repo.inserir_codificacao(
+                conn,
+                evento_id=evento_id,
+                camada="A",
+                valor=tipo_repertorio,
+                codificador_id=codificador_id,
+                codebook_versao=codebook.versao,
+                criado_em=instante,
+                nota=nota.strip() or None,
+            )
+            span = _span_da_ratificacao(
+                conn, evento_id, documento_id=span_documento_id,
+                inicio=span_inicio, fim=span_fim,
+            )
+            if span is not None:
+                doc_id, inicio, fim, citacao = span
+                repo.inserir_codificacao_span(
+                    conn, codificacao_id, documento_id=doc_id, span_inicio=inicio,
+                    span_fim=fim, citacao=citacao,
+                )
+
+        tipos = list(dict.fromkeys(tipos_feedback))
+        proposta_valor = (
+            item_qa.proposta_valor if item_qa is not None else evento_antes.tipo_repertorio
         )
-    return RedirectResponse(url="/fila", status_code=303)
+        if not somente_qa and not tipos:
+            if acao == "rejeitar":
+                tipos = ["nao_acao_sindical"]
+            elif tipo_repertorio != proposta_valor:
+                tipos = ["categoria_errada"]
+
+        if item_qa is not None and qa_item_id is not None:
+            if qa_versao is None:
+                raise HTTPException(status_code=400, detail="versão do item de QA ausente")
+            if acao == "adjudicar_final":
+                if resultado_qa not in {"correto", "incorreto", "parcial"}:
+                    raise HTTPException(status_code=400, detail="resultado de adjudicação ausente")
+                repo.adjudicar_item_qa(
+                    conn, amostra_id=item_qa.id, adjudicador_id=codificador_id,
+                    versao_esperada=qa_versao, resultado=resultado_qa,
+                    valor_novo=tipo_repertorio, nota=nota.strip() or None,
+                    codebook_versao=codebook.versao, criada_em=instante,
+                )
+                conn.commit()
+                return RedirectResponse(url="/fila?estagio=qa", status_code=303)
+            motivo_nao_resposta: str | None = None
+            if acao == "qa_abster":
+                resultado_final = "abstencao"
+                motivo_nao_resposta = "evidencia_insuficiente"
+            elif acao == "qa_idioma":
+                resultado_final = "nao_avaliavel"
+                motivo_nao_resposta = "idioma_nao_avaliavel"
+            elif acao == "qa_adjudicar":
+                resultado_final = "abstencao"
+                motivo_nao_resposta = "precisa_adjudicacao"
+                if "caso_ambiguo" not in tipos:
+                    tipos.append("caso_ambiguo")
+            else:
+                resultado_final = resultado_qa or (
+                    "correto"
+                    if acao == "ratificar" and tipo_repertorio == proposta_valor
+                    else "incorreto"
+                )
+            repo.registrar_julgamento_qa(
+                conn, amostra_id=item_qa.id, revisor_id=codificador_id,
+                versao_esperada=qa_versao, resultado=resultado_final,
+                valor_novo=None if somente_qa else tipo_repertorio,
+                nota=nota.strip() or None, motivo_nao_resposta=motivo_nao_resposta,
+                codebook_versao=codebook.versao, criado_em=instante,
+                duracao_segundos=duracao_segundos, tipos_erro=tipos,
+            )
+        elif not somente_qa and tipos:
+            repo.registrar_feedback_correcao(
+                conn, evento_id=evento_id, autor_id=codificador_id,
+                tarefa="categoria_repertorio", tipos_erro=tipos,
+                valor_anterior=proposta_valor, valor_novo=tipo_repertorio,
+                criado_em=instante, codebook_versao=codebook.versao,
+            )
+        conn.commit()
+    except repo.ConflitoVersaoQA as exc:
+        conn.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception:
+        conn.rollback()
+        raise
+    return RedirectResponse(url="/fila?estagio=qa" if item_qa else "/fila", status_code=303)
 
 
 @router.post("/eventos/{evento_id}/camada-b", response_class=HTMLResponse)

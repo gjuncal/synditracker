@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -124,11 +125,11 @@ class TestOrcamentoDaVarredura:
 
 class TestCadeiaDeDescoberta:
     def test_tem_etapas_proprias_e_nao_as_da_rotina(self) -> None:
-        """Duas etapas, não seis: a varredura não tem 'peneirar' separado (o Tier 0-D
-        roda dentro do sweep) nem agrupamento/codificação."""
+        """Três etapas, não seis: a varredura não tem 'peneirar' separado (o Tier 0-D
+        roda dentro do sweep) nem agrupamento/codificação; o fechamento é explícito."""
         descoberta = [e.chave for e in pipeline.etapas_descoberta()]
         rotina = [e.chave for e in pipeline.etapas_iniciais()]
-        assert descoberta == ["varrer", "classificar"]
+        assert descoberta == ["varrer", "classificar", "finalizar"]
         assert not set(descoberta) & set(rotina)
 
     def test_sem_chave_falha_com_codigo_e_nao_trava_o_job(
@@ -153,6 +154,69 @@ class TestCadeiaDeDescoberta:
         r = client.post("/trabalho/descobrir")
         assert r.status_code == 200
         assert 'id="trabalho-area"' in r.text
+
+    def test_app_recupera_run_e_varredura_orfas_ao_iniciar(self, settings: Settings) -> None:
+        from synditracker.db import repo
+
+        antigo = (datetime.now(UTC) - timedelta(hours=2)).isoformat()
+        conn = connect(settings.resolved_db_path)
+        apply_migrations(conn)
+        run_id = repo.iniciar_run(conn, comando="sweep", iniciado_em=antigo)
+        repo.tocar_run(conn, run_id, estagio="sweep", agora=antigo)
+        varredura_id = repo.iniciar_varredura(
+            conn, run_id=run_id, iniciada_em=antigo, orcamento_fetches=1,
+            orcamento_llm=1, orcamento_revisao=1,
+        )
+        repo.tocar_varredura(conn, varredura_id, estagio="coletando", agora=antigo)
+        conn.close()
+
+        create_app(settings, codificador_id="humano:teste", codificador_rotulo="T")
+
+        conn = connect(settings.resolved_db_path)
+        run = conn.execute(
+            "SELECT status, ultimo_estagio FROM run WHERE id = ?", (run_id,)
+        ).fetchone()
+        varredura = conn.execute(
+            "SELECT estado_execucao, ultimo_estagio FROM varredura WHERE id = ?",
+            (varredura_id,),
+        ).fetchone()
+        conn.close()
+        assert tuple(run) == ("interrompido", "sweep")
+        assert tuple(varredura) == ("interrompida", "coletando")
+
+    def test_app_repete_finalizador_orfao_em_nova_run(self, settings: Settings) -> None:
+        from synditracker.db import repo
+
+        antigo = (datetime.now(UTC) - timedelta(hours=2)).isoformat()
+        conn = connect(settings.resolved_db_path)
+        apply_migrations(conn)
+        varredura_id = repo.iniciar_varredura(
+            conn, run_id=None, iniciada_em=antigo, orcamento_fetches=1,
+            orcamento_llm=1, orcamento_revisao=1,
+        )
+        repo.finalizar_varredura(
+            conn, varredura_id, status="concluida", concluida_em=antigo
+        )
+        comando = f"finalize sweep:{varredura_id}"
+        run_orfa = repo.iniciar_run(conn, comando=comando, iniciado_em=antigo)
+        repo.tocar_run(conn, run_orfa, estagio="finalizador", agora=antigo)
+        conn.close()
+
+        create_app(settings, codificador_id="humano:teste", codificador_rotulo="T")
+
+        conn = connect(settings.resolved_db_path)
+        varredura = conn.execute(
+            "SELECT estado_metricas FROM varredura WHERE id = ?", (varredura_id,)
+        ).fetchone()
+        runs = conn.execute(
+            """SELECT id, status, retry_de_run_id, tentativa FROM run
+               WHERE comando = ? ORDER BY id""",
+            (comando,),
+        ).fetchall()
+        conn.close()
+        assert varredura["estado_metricas"] == "final"
+        assert tuple(runs[0]) == (run_orfa, "interrompido", None, 1)
+        assert tuple(runs[1]) == (runs[1]["id"], "concluido", run_orfa, 2)
 
 
 class TestRoundTripDaConfig:

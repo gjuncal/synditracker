@@ -31,9 +31,26 @@ def _migration_files() -> list[tuple[int, Path]]:
     return sorted(files, key=lambda item: item[0])
 
 
-def apply_migrations(conn: sqlite3.Connection) -> list[int]:
+def pending_versions(conn: sqlite3.Connection) -> list[int]:
+    applied = _applied_versions(conn)
+    return [version for version, _ in _migration_files() if version not in applied]
+
+
+def _backup(conn: sqlite3.Connection, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    destino = sqlite3.connect(path)
+    try:
+        conn.backup(destino)
+    finally:
+        destino.close()
+
+
+def apply_migrations(conn: sqlite3.Connection, *, backup_path: Path | None = None) -> list[int]:
     """Aplica migrações pendentes. Retorna as versões recém-aplicadas."""
     applied = _applied_versions(conn)
+    pendentes = pending_versions(conn)
+    if pendentes and backup_path is not None:
+        _backup(conn, backup_path)
     newly_applied: list[int] = []
     for version, path in _migration_files():
         if version in applied:

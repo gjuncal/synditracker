@@ -51,14 +51,14 @@ def registrar(
     json_valido: bool,
     latencia_ms: int | None,
     criado_em: str,
-) -> None:
+) -> int:
     custo_usd = calcular_custo_usd(
         tokens_in=tokens_in,
         tokens_cache_read=tokens_cache_read,
         tokens_out=tokens_out,
         precos=precos,
     )
-    conn.execute(
+    cursor = conn.execute(
         """
         INSERT INTO llm_call
           (run_id, tier, provider, model, prompt_versao, documento_id, tokens_in,
@@ -83,3 +83,5 @@ def registrar(
             "criado_em": criado_em,
         },
     )
+    assert cursor.lastrowid is not None
+    return cursor.lastrowid

@@ -11,14 +11,15 @@ import csv
 import io
 import json
 import sqlite3
+from datetime import datetime
 
-from fastapi import APIRouter, Depends, Request
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi import APIRouter, Depends, Form, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
 
 from synditracker.coding import agreement
 from synditracker.coding.codebook import Codebook
 from synditracker.db import repo
-from synditracker.review.deps import get_conn, get_templates
+from synditracker.review.deps import agora, get_conn, get_templates
 from synditracker.review.painel import metrics
 from synditracker.review.painel.charts import (
     ItemBarra,
@@ -29,17 +30,75 @@ from synditracker.review.painel.charts import (
     legenda_segmentos,
     serie_temporal,
 )
-from synditracker.sample.qa import RelatorioQA, VereditoQA, taxa_erro_ponderada
+from synditracker.sample import service as qa_service
+from synditracker.sample.qa import (
+    RelatorioQA,
+    VereditoQA,
+    brier_score,
+    metricas_classificacao,
+    taxa_erro_ponderada,
+)
+from synditracker.sort.calibration import ece
 
 router = APIRouter(prefix="/painel")
 
 
-def _relatorio_qa(conn: sqlite3.Connection) -> RelatorioQA:
+def _relatorio_qa(
+    conn: sqlite3.Connection, *, rodada_id: int | None = None
+) -> RelatorioQA:
     vereditos = [
-        VereditoQA(evento_id=v.evento_id, estrato=v.estrato, peso=v.peso, correto=v.correto)
-        for v in repo.amostra_qa_vereditos(conn)
+        VereditoQA(
+            evento_id=v.evento_id,
+            estrato=v.estrato,
+            peso=v.peso,
+            correto=v.correto,
+            resultado=v.resultado,
+            populacao_estrato=v.populacao_estrato,
+            tamanho_amostra_estrato=v.tamanho_amostra_estrato,
+        )
+        for v in repo.amostra_qa_vereditos(conn, rodada_id=rodada_id)
     ]
     return taxa_erro_ponderada(vereditos)
+
+
+def _cortes_qa(vereditos: list[repo.VereditoQADB]) -> list[dict[str, object]]:
+    cortes: list[dict[str, object]] = []
+    for nome, atributo in (
+        ("Idioma", "idioma"),
+        ("Região", "regiao"),
+        ("Fonte", "fonte"),
+        ("Modelo", "modelo"),
+        ("Prompt", "prompt_versao"),
+    ):
+        valores = sorted({str(getattr(v, atributo) or "desconhecido") for v in vereditos})
+        for valor in valores:
+            grupo_db = [
+                v
+                for v in vereditos
+                if str(getattr(v, atributo) or "desconhecido") == valor
+            ]
+            grupo = [
+                VereditoQA(
+                    evento_id=v.evento_id, estrato=v.estrato, peso=v.peso,
+                    correto=v.correto, resultado=v.resultado,
+                    populacao_estrato=v.populacao_estrato,
+                    tamanho_amostra_estrato=v.tamanho_amostra_estrato,
+                )
+                for v in grupo_db
+            ]
+            relatorio = taxa_erro_ponderada(grupo)
+            cortes.append(
+                {
+                    "corte": nome,
+                    "chave": atributo,
+                    "valor": valor,
+                    "n": relatorio.n_respondido,
+                    "amostrado": relatorio.n_amostrado,
+                    "taxa": relatorio.taxa_erro_geral_ponderada,
+                    "ic": relatorio.ic_95_geral,
+                }
+            )
+    return cortes
 
 
 @router.get("", response_class=HTMLResponse)
@@ -113,7 +172,14 @@ def _rotulos_de_repertorio(request: Request) -> dict[str, str]:
 
 
 @router.get("/qualidade", response_class=HTMLResponse)
-def qualidade(request: Request, conn: sqlite3.Connection = Depends(get_conn)) -> HTMLResponse:
+def qualidade(
+    request: Request,
+    corte: str | None = None,
+    valor: str | None = None,
+    tipo_feedback: str | None = None,
+    rodada: int | None = None,
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> HTMLResponse:
     codebook = request.app.state.codebook
     variante = codebook.confiabilidade.metrica_alpha.get("variante", "soft_match")
 
@@ -132,19 +198,60 @@ def qualidade(request: Request, conn: sqlite3.Connection = Depends(get_conn)) ->
         variante=variante,
     )
 
-    relatorio_qa = _relatorio_qa(conn)
+    vereditos = repo.amostra_qa_vereditos(conn, rodada_id=rodada)
+    relatorio_qa = _relatorio_qa(conn, rodada_id=rodada)
     rodape = metrics.rodape_de_eventos(conn, relatorio_qa=relatorio_qa)
 
     grafico_estratos = barra_horizontal(
         [
             ItemBarra(
                 rotulo=e.estrato,
-                valor=round(e.taxa_erro * 100, 1),
-                destaque=e.taxa_erro > 0.1,
+                valor=round((e.taxa_erro or 0.0) * 100, 1),
+                destaque=(e.taxa_erro or 0.0) > 0.1,
             )
             for e in relatorio_qa.por_estrato
+            if e.taxa_erro is not None
         ]
     )
+
+    pares_classificacao = [
+        (v.valor_novo, v.proposta_valor)
+        for v in vereditos
+        if v.resultado in {"correto", "incorreto", "parcial"}
+        and v.valor_novo is not None
+        and v.proposta_valor is not None
+    ]
+    classificacao = metricas_classificacao(
+        [(esperado, previsto) for esperado, previsto in pares_classificacao]
+    )
+    confiancas: list[float] = []
+    acertos: list[bool] = []
+    for veredito in vereditos:
+        confianca = veredito.proposta_confianca
+        correto = veredito.correto
+        if confianca is not None and correto is not None:
+            confiancas.append(confianca)
+            acertos.append(correto)
+    ece_bruta = ece(confiancas, [float(acerto) for acerto in acertos]) if confiancas else None
+    cortes = _cortes_qa(vereditos)
+    def corresponde_ao_corte(veredito: repo.VereditoQADB) -> bool:
+        if corte is None:
+            return veredito.resultado in {"incorreto", "parcial"}
+        if corte == "matriz":
+            return f"{veredito.valor_novo}|{veredito.proposta_valor}" == valor
+        if corte not in {"estrato", "idioma", "regiao", "fonte", "modelo", "prompt_versao"}:
+            return False
+        return str(getattr(veredito, corte) or "desconhecido") == valor
+
+    exemplos = [
+        v
+        for v in vereditos
+        if v.resultado in {"correto", "incorreto", "parcial"}
+        and corresponde_ao_corte(v)
+    ]
+    chamadas_conhecidas = [v for v in vereditos if v.json_valido is not None]
+    json_validos = sum(v.json_valido is True for v in chamadas_conhecidas)
+    calibracoes = repo.listar_calibracoes_versionadas(conn)
 
     return get_templates(request).TemplateResponse(
         request,
@@ -157,7 +264,61 @@ def qualidade(request: Request, conn: sqlite3.Connection = Depends(get_conn)) ->
             "rodape": rodape,
             "relatorio_qa": relatorio_qa,
             "grafico_estratos": grafico_estratos,
+            "cortes_qa": cortes,
+            "classificacao": classificacao,
+            "brier_bruto": brier_score(confiancas, acertos),
+            "ece_bruta": ece_bruta,
+            "json_validos": json_validos,
+            "json_total": len(chamadas_conhecidas),
+            "saude_fila": repo.saude_fila_qa(conn, agora=agora()),
+            "fila_qa": repo.fila_qa(conn, limit=10),
+            "feedback_taxonomia": repo.contagem_taxonomia_feedback(conn),
+            "exemplos_feedback": repo.exemplos_feedback(conn, tipo_erro=tipo_feedback),
+            "exemplos_erro": exemplos[:25],
+            "filtro_corte": corte,
+            "filtro_valor": valor,
+            "filtro_feedback": tipo_feedback,
+            "calibracoes": calibracoes,
+            "rodadas_qa": repo.listar_rodadas_qa(conn),
+            "rodada_selecionada": rodada,
         },
+    )
+
+
+@router.post("/qualidade/amostrar")
+def qualidade_amostrar(
+    request: Request,
+    tipo: str = Form(...),
+    semente: int | None = Form(None),
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> RedirectResponse:
+    if tipo not in {"probabilistica", "dirigida"}:
+        return RedirectResponse(url="/painel/qualidade?erro=tipo", status_code=303)
+    instante = agora()
+    semente_final = (
+        semente
+        if semente is not None
+        else int(datetime.fromisoformat(instante).timestamp())
+    )
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        rodada_id, populacao_n, selecionados = qa_service.criar_rodada(
+            conn, tipo=tipo, semente=semente_final, criada_em=instante,
+            criada_por=request.app.state.codificador_id,
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    parametro_rodada = (
+        f"rodada={rodada_id}" if tipo == "probabilistica" else f"rodada_criada={rodada_id}"
+    )
+    return RedirectResponse(
+        url=(
+            f"/painel/qualidade?{parametro_rodada}&populacao={populacao_n}"
+            f"&selecionados={selecionados}"
+        ),
+        status_code=303,
     )
 
 
@@ -172,7 +333,7 @@ def exportar_eventos_csv(conn: sqlite3.Connection = Depends(get_conn)) -> Stream
     buffer.write(
         f"# proveniencia: {rodape.ratificados_humano} ratificados, "
         f"{rodape.propostos_maquina} propostos, {rodape.novidade} novidade, "
-        f"{rodape.incerto} incerto — total {rodape.total}\n"
+        f"{rodape.incerto} incerto, {rodape.legado} legado/desconhecido — total {rodape.total}\n"
     )
     buffer.write(
         f"# taxa_erro_medida: "
@@ -211,6 +372,7 @@ def exportar_eventos_json(conn: sqlite3.Connection = Depends(get_conn)) -> Strea
                 "propostos_maquina": rodape.propostos_maquina,
                 "novidade": rodape.novidade,
                 "incerto": rodape.incerto,
+                "legado": rodape.legado,
             },
             "taxa_erro_medida": rodape.taxa_erro_medida,
             "n_amostra_qa": rodape.n_amostra_qa,

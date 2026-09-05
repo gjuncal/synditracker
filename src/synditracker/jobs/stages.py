@@ -110,6 +110,22 @@ def _agora() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def _progresso_com_heartbeat(
+    conn: sqlite3.Connection,
+    run_id: int,
+    estagio: str,
+    progress: ProgressCB,
+) -> ProgressCB:
+    """Acopla o heartbeat ao progresso já emitido por todos os estágios."""
+    repo.tocar_run(conn, run_id, estagio=estagio, agora=_agora())
+
+    def _cb(atual: int, total: int, detalhe: str) -> None:
+        repo.tocar_run(conn, run_id, estagio=estagio, agora=_agora())
+        progress(atual, total, detalhe)
+
+    return _cb
+
+
 class EstagioError(Exception):
     """Pré-condição de estágio não atendida — mensagem já pronta para o usuário, sem
     markup do Rich (cli.py decora ao imprimir). `codigo` é o classificador estável que
@@ -203,6 +219,7 @@ def rodar_ingest(
 
     resultado = ResultadoIngest(tier=tier)
     run_id = repo.iniciar_run(conn, comando=f"ingest --tier {tier}", iniciado_em=_agora())
+    progress = _progresso_com_heartbeat(conn, run_id, f"ingest_tier_{tier}", progress)
     fontes_metricas: dict[str, dict[str, object]] = {}
 
     try:
@@ -316,6 +333,7 @@ def rodar_tier0(
     run_id = repo.iniciar_run(
         conn, comando=f"process --stage tier0 (limit={limit})", iniciado_em=_agora()
     )
+    progress = _progresso_com_heartbeat(conn, run_id, "tier0", progress)
 
     por_fonte: dict[str, dict[str, int]] = {}
     frequencia_termos: dict[str, int] = {}
@@ -387,6 +405,7 @@ def rodar_tier1(
     run_id = repo.iniciar_run(
         conn, comando=f"process --stage tier1 (limit={limit})", iniciado_em=_agora()
     )
+    progress = _progresso_com_heartbeat(conn, run_id, "tier1", progress)
     # Uma vez por execução, não por documento: a versão identifica o INSTRUMENTO, que
     # é constante ao longo do laço. Contexto estável vazio — no Tier 1 todo o contexto
     # (`idioma`/`titulo`/`texto`) é o documento, então a versão é o hash do template.
@@ -509,6 +528,7 @@ def rodar_tier2(
     run_id = repo.iniciar_run(
         conn, comando=f"process --stage tier2 (limit={limit})", iniciado_em=_agora()
     )
+    progress = _progresso_com_heartbeat(conn, run_id, "tier2", progress)
 
     progress(0, max(len(docs), 1), "carregando modelo de leitura de textos")
     gerador = GeradorEmbeddings(cache_dir=settings.data_dir / "embeddings_cache")
@@ -581,7 +601,7 @@ def rodar_tier2(
             resultado = cast("LLMResult[ExtracaoEvento]", valor)
 
             extracao = resultado.dado
-            audit.registrar(
+            llm_call_id = audit.registrar(
                 conn, run_id=run_id, tier=2, provider=resultado.provider, model=resultado.model,
                 prompt_versao=prompt_versao, documento_id=doc.id, tokens_in=resultado.tokens_in,
                 tokens_cache_read=resultado.tokens_cache_read, tokens_out=resultado.tokens_out,
@@ -653,6 +673,8 @@ def rodar_tier2(
                 conn, evento_id=evento_id, camada="A", valor=extracao.tipo_repertorio,
                 codificador_id=codificador_pipeline_id, confianca=extracao.confianca,
                 codebook_versao=codebook.versao, criado_em=agora,
+                llm_call_id=llm_call_id, prompt_versao=prompt_versao,
+                schema_versao="ExtracaoEvento:v1",
             )
             for span in extracao.spans_evidencia:
                 # Citação que não aparece no documento é paráfrase, não evidência — não
@@ -750,6 +772,7 @@ def rodar_sweep(
         pass
 
     run_id = repo.iniciar_run(conn, comando="sweep", iniciado_em=agora)
+    progress = _progresso_com_heartbeat(conn, run_id, "sweep", progress)
     try:
         with Fetcher(user_agent="SyndiTracker/0.1 (varredura; ver .env.example)") as fetcher:
             resultado = executar_sweep(
@@ -783,19 +806,34 @@ def rodar_sweep(
 # booleano, sem confiança, então não há o que calibrar nele. Constante compartilhada
 # entre o estágio e o comando `calibrar` para as duas pontas não divergirem por typo.
 ALVO_CALIBRACAO_REPERTORIO = "repertorio"
+SCHEMA_CALIBRACAO_REPERTORIO = "AcaoClassificada:v1"
 
 
-def _calibracao_repertorio(conn: sqlite3.Connection) -> Calibracao | None:
-    """Traduz a linha de `calibracao` para o dataclass puro de `sort/calibration.py`.
+def _calibracao_repertorio(
+    conn: sqlite3.Connection,
+    *,
+    modelo_versao: str,
+    prompt_versao: str,
+    codebook_versao: str,
+) -> Calibracao | None:
+    """Carrega somente calibrador aprovado para o instrumento desta execução.
 
-    Devolve None quando ninguém treinou ainda — e é isso que mantém o comportamento
-    idêntico ao de antes deste passo (teto conservador de 0,85) em qualquer banco que
-    não tenha rodado `synditracker calibrar`."""
-    linha = repo.carregar_calibracao(conn, ALVO_CALIBRACAO_REPERTORIO)
+    Artefatos legados, reprovados ou treinados para outro modelo/prompt/schema/
+    codebook não afetam roteamento. Ausência mantém o desconto conservador.
+    """
+    linha = repo.carregar_calibracao_aprovada(
+        conn,
+        alvo=ALVO_CALIBRACAO_REPERTORIO,
+        modelo_versao=modelo_versao,
+        prompt_versao=prompt_versao,
+        schema_versao=SCHEMA_CALIBRACAO_REPERTORIO,
+        codebook_versao=codebook_versao,
+    )
     if linha is None:
         return None
     return Calibracao(
-        alvo=linha.alvo, xs=linha.xs, ys=linha.ys, n_treino=linha.n_treino, ece=linha.ece
+        alvo=linha.alvo, xs=linha.xs, ys=linha.ys, n_treino=linha.n_treino,
+        ece=linha.ece_calibrado or 0.0,
     )
 
 
@@ -877,6 +915,7 @@ def rodar_sort(
     settings: Settings,
     *,
     limit: int | None = None,
+    varredura_id: int | None = None,
     orcamento_mensal_usd: float | None = None,
     orcamento_revisao: int = 30,
     progress: ProgressCB = _sem_progresso,
@@ -912,10 +951,15 @@ def rodar_sort(
     except CodebookError as exc:
         raise EstagioError(f"codebook.yaml inválido: {exc}") from exc
 
-    docs = repo.documentos_pendentes_sort(conn, limit=limit)
-    run_id = repo.iniciar_run(
-        conn, comando=f"process --stage sort (limit={limit})", iniciado_em=_agora()
+    docs = repo.documentos_pendentes_sort(
+        conn, limit=limit, varredura_id=varredura_id
     )
+    run_id = repo.iniciar_run(
+        conn,
+        comando=f"process --stage sort (limit={limit}, varredura_id={varredura_id})",
+        iniciado_em=_agora(),
+    )
+    progress = _progresso_com_heartbeat(conn, run_id, "sort", progress)
     codificador_id = f"pipeline:{tier4.provider}/{tier4.model}"
     repo.upsert_codificador(
         conn, id=codificador_id, tipo="llm", rotulo=f"{tier4.provider}/{tier4.model}"
@@ -930,7 +974,12 @@ def rodar_sort(
     # Carregada UMA vez por execução, não por documento: uma calibração que mudasse no
     # meio da varredura tornaria as rotas da primeira metade incomparáveis com as da
     # segunda, sem nada no banco registrando a troca.
-    calibracao = _calibracao_repertorio(conn)
+    calibracao = _calibracao_repertorio(
+        conn,
+        modelo_versao=f"{tier4.provider}/{tier4.model}",
+        prompt_versao=prompt_versao,
+        codebook_versao=codebook.versao,
+    )
 
     gasto_inicial = repo.gasto_mes_atual(conn) if orcamento_mensal_usd is not None else 0.0
     gasto_stage = 0.0
@@ -982,7 +1031,7 @@ def rodar_sort(
             resultado = cast("LLMResult[AcaoClassificada]", valor)
             acao = resultado.dado
 
-            audit.registrar(
+            llm_call_id = audit.registrar(
                 conn, run_id=run_id, tier=4, provider=resultado.provider,
                 model=resultado.model, prompt_versao=prompt_versao, documento_id=doc.id,
                 tokens_in=resultado.tokens_in,
@@ -1069,6 +1118,8 @@ def rodar_sort(
                 conn, evento_id=evento_id, camada="A", valor=acao.repertorio,
                 codificador_id=codificador_id, confianca=acao.repertorio_confianca,
                 codebook_versao=codebook.versao, criado_em=agora,
+                llm_call_id=llm_call_id, prompt_versao=prompt_versao,
+                schema_versao=SCHEMA_CALIBRACAO_REPERTORIO,
             )
             for span in acao.spans_evidencia:
                 posicao = localizar(doc.texto or "", span.texto)
@@ -1093,6 +1144,59 @@ def rodar_sort(
         falha=falha, custo_usd=gasto_stage, por_rota=por_rota,
         novidade_sem_descricao=novidade_sem_descricao, parada=parada,
     )
+
+
+def rodar_finalizador_varredura(
+    conn: sqlite3.Connection,
+    varredura_id: int,
+    *,
+    progress: ProgressCB = _sem_progresso,
+) -> repo.MetricasVarredura:
+    """Fecha a telemetria da varredura a partir dos fatos persistidos.
+
+    Cada chamada abre uma `run` própria. Se a tentativa anterior falhou ou ficou órfã,
+    `iniciar_run` registra o vínculo de retry; a varredura nunca é recriada ou somada.
+    """
+    comando = f"finalize sweep:{varredura_id}"
+    run_id = repo.iniciar_run(conn, comando=comando, iniciado_em=_agora())
+    progress = _progresso_com_heartbeat(conn, run_id, "finalizador", progress)
+    progress(0, 1, "reconciliando documentos, eventos e chamadas")
+    repo.tocar_varredura(conn, varredura_id, estagio="finalizando", agora=_agora())
+    try:
+        metricas = repo.finalizar_metricas_varredura(conn, varredura_id, agora=_agora())
+    except Exception as exc:
+        repo.finalizar_run(
+            conn,
+            run_id,
+            status="erro",
+            metricas={"varredura_id": varredura_id, "erro": str(exc)},
+            concluido_em=_agora(),
+        )
+        raise
+    repo.finalizar_run(
+        conn,
+        run_id,
+        status="concluido",
+        metricas={
+            "varredura_id": varredura_id,
+            "estado_metricas": metricas.estado,
+            "documentos": metricas.documentos,
+            "classificados": metricas.classificados,
+            "eventos": metricas.eventos,
+            "campanhas": metricas.campanhas,
+            "rejeicoes": metricas.rejeicoes,
+            "chamadas_llm": metricas.chamadas_llm,
+            "novos_para_revisao": metricas.novos_para_revisao,
+            "custo_usd": metricas.custo_usd,
+            "duracao_ms": metricas.duracao_ms,
+        },
+        concluido_em=_agora(),
+    )
+    detalhe = "métricas finais" if metricas.estado == "final" else "métricas parciais"
+    progress(1, 1, detalhe)
+    return metricas
+
+
 # ═══════════════════════════════════ Campanha (agrupamento) ═══════════════════════════════════
 
 
@@ -1132,6 +1236,7 @@ def rodar_campaign(
     cancel: threading.Event = SEM_CANCELAMENTO,
 ) -> ResultadoCampaign:
     run_id = repo.iniciar_run(conn, comando="process --stage campaign", iniciado_em=_agora())
+    progress = _progresso_com_heartbeat(conn, run_id, "campaign", progress)
     progress(0, 1, "agrupando eventos por alvo e janela")
 
     eventos_db = repo.eventos_para_campanha(conn)
@@ -1237,6 +1342,7 @@ def rodar_pra_b(
     run_id = repo.iniciar_run(
         conn, comando=f"process --stage pra_b (limit={limit})", iniciado_em=_agora()
     )
+    progress = _progresso_com_heartbeat(conn, run_id, "pra_b", progress)
     codificador_pipeline_id = f"pipeline:{tier3.provider}/{tier3.model}"
     repo.upsert_codificador(
         conn, id=codificador_pipeline_id, tipo="llm", rotulo=f"{tier3.provider}/{tier3.model}"
@@ -1381,6 +1487,7 @@ def rodar_pra_c(
     run_id = repo.iniciar_run(
         conn, comando=f"process --stage pra_c (limit={limit})", iniciado_em=_agora()
     )
+    progress = _progresso_com_heartbeat(conn, run_id, "pra_c", progress)
     codificador_pipeline_id = f"pipeline:{tier5.provider}/{tier5.model}"
     repo.upsert_codificador(
         conn, id=codificador_pipeline_id, tipo="llm", rotulo=f"{tier5.provider}/{tier5.model}"

@@ -6,11 +6,16 @@ from __future__ import annotations
 
 import random
 
+import pytest
+
 from synditracker.sample.qa import (
     N_MIN_POR_ESTRATO,
     ItemSorteado,
     UnidadeAmostravel,
     VereditoQA,
+    brier_score,
+    metricas_classificacao,
+    selecionar_dirigido,
     sortear,
     taxa_erro_ponderada,
     wilson,
@@ -79,10 +84,57 @@ def test_taxa_erro_ponderada_pesa_estratos_diferente() -> None:
     ]
     vereditos = [VereditoQA(evento_id=1, estrato="raro", peso=20.0, correto=False), *comuns]
     relatorio = taxa_erro_ponderada(vereditos)
-    # peso do raro (20) domina sobre o peso do comum (1) mesmo com poucas observações
-    assert relatorio.taxa_erro_geral_ponderada > 0.5
+    # Peso é por UNIDADE: Σ(w_i erro_i) / Σw_i = 20 / (20 + 50).
+    assert relatorio.taxa_erro_geral_ponderada == pytest.approx(20 / 70)
 
 
 def test_item_sorteado_e_dataclass_imutavel() -> None:
     item = ItemSorteado(evento_id=1, estrato="a", peso=1.0)
     assert item.evento_id == 1
+
+
+def test_parcial_e_erro_e_nao_resposta_fica_fora_da_taxa() -> None:
+    relatorio = taxa_erro_ponderada(
+        [
+            VereditoQA(1, "a", 1.0, None, resultado="parcial"),
+            VereditoQA(2, "a", 1.0, None, resultado="correto"),
+            VereditoQA(3, "a", 1.0, None, resultado="abstencao"),
+            VereditoQA(4, "a", 1.0, None, resultado=None),
+        ]
+    )
+    assert relatorio.taxa_erro_geral_ponderada == pytest.approx(0.5)
+    assert relatorio.n_respondido == 2
+    assert relatorio.n_nao_avaliavel == 1
+    assert relatorio.n_pendente == 1
+    assert relatorio.por_estrato[0].n_parciais == 1
+
+
+def test_resultado_de_nao_resposta_prevalece_sobre_booleano_legado() -> None:
+    veredito = VereditoQA(
+        evento_id=1,
+        estrato="a",
+        peso=1.0,
+        correto=False,
+        resultado="abstencao",
+    )
+
+    assert veredito.erro is None
+
+
+def test_selecao_dirigida_deduplica_criterios_sobrepostos() -> None:
+    itens = selecionar_dirigido(
+        [
+            UnidadeAmostravel(1, "x", criterios_dirigidos=("baixa", "rara")),
+            UnidadeAmostravel(2, "y", criterios_dirigidos=("baixa",)),
+        ],
+        limite=10,
+    )
+    assert [item.evento_id for item in itens] == [1, 2]
+    assert itens[0].probabilidade_inclusao == 0.0
+
+
+def test_metricas_de_classificacao_e_brier() -> None:
+    metricas = metricas_classificacao([("a", "a"), ("a", "b"), ("b", "b")])
+    assert metricas.matriz == (("a", "a", 1), ("a", "b", 1), ("b", "b", 1))
+    assert metricas.f1_macro is not None
+    assert brier_score([0.9, 0.1], [True, False]) == pytest.approx(0.01)

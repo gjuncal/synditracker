@@ -22,9 +22,16 @@ def fila(
 ) -> HTMLResponse:
     eventos = repo.fila_eventos(conn) if estagio in ("todos", "eventos") else []
     campanhas = repo.fila_campanhas(conn) if estagio in ("todos", "campanhas") else []
+    qa = repo.fila_qa(conn) if estagio in ("todos", "qa") else []
     funil = repo.funil_geral(conn)
     return get_templates(request).TemplateResponse(
         request,
         "fila.html",
-        {"eventos": eventos, "campanhas": campanhas, "funil": funil, "estagio": estagio},
+        {
+            "eventos": eventos,
+            "campanhas": campanhas,
+            "qa": qa,
+            "funil": funil,
+            "estagio": estagio,
+        },
     )

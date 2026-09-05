@@ -45,6 +45,7 @@
           Revisar
           {% if contagem_revisao() > 0 %}<span class="nav-count">{{ contagem_revisao() }}</span>{% endif %}
         </a>
+        <a href="/explorar" class="{{ 'active' if request.url.path.startswith('/explorar') else '' }}">Explorar dados</a>
         <div class="nav-group">
           <span class="nav-caption">Resultados</span>
           <a href="/painel" class="{{ 'active' if request.url.path == '/painel' else '' }}">Visão geral</a>

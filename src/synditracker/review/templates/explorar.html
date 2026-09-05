@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Explorar dados{% endblock %}
+{% block content %}
+  <div class="page-head">
+    <div><h1>Explorar dados</h1><p>Catálogo somente leitura: filtrar, conferir a evidência e exportar exatamente o conjunto exibido.</p></div>
+    <div><a href="/explorar/export.csv?{{ request.url.query }}">CSV</a> · <a href="/explorar/export.json?{{ request.url.query }}">JSON</a> · <a href="/explorar/export.svg?{{ request.url.query }}">SVG</a></div>
+  </div>
+
+  <div class="catalog-counts" aria-label="Contadores do catálogo">
+    <a href="{{ filtros.url() }}"><strong>{{ contadores.acoes }}</strong> ações</a>
+    <a href="/explorar/campanhas"><strong>{{ contadores.campanhas }}</strong> campanhas</a>
+    <a href="{{ filtros.url(min_documentos=1) }}"><strong>{{ contadores.documentos }}</strong> documentos</a>
+    <a href="{{ filtros.url() }}"><strong>{{ contadores.fontes }}</strong> fontes</a>
+    <a href="{{ filtros.url(data_desconhecida='sim') }}"><strong>{{ contadores.sem_data }}</strong> sem data</a>
+    <a href="{{ filtros.url(evidencia='nao') }}"><strong>{{ contadores.sem_evidencia }}</strong> sem evidência</a>
+  </div>
+
+  <form method="get" class="card catalog-filters">
+    <div class="field-row">
+      <div class="field"><label for="categoria">Categoria</label><input id="categoria" name="categoria" value="{{ filtros.categoria or '' }}" /></div>
+      <div class="field"><label for="pais">País ou região</label><input id="pais" name="pais" value="{{ filtros.pais or '' }}" /></div>
+      <div class="field"><label for="ator">Ator</label><input id="ator" name="ator" value="{{ filtros.ator or '' }}" /></div>
+      <div class="field"><label for="alvo">Empresa/alvo</label><input id="alvo" name="alvo" value="{{ filtros.alvo or '' }}" /></div>
+      <div class="field"><label for="idioma">Idioma</label><input id="idioma" name="idioma" value="{{ filtros.idioma or '' }}" /></div>
+      <div class="field"><label for="fonte">Fonte</label><input id="fonte" name="fonte" value="{{ filtros.fonte or '' }}" /></div>
+    </div>
+    <details><summary>Mais filtros</summary><div class="field-row">
+      <div class="field"><label>Status</label><select name="status"><option value="">Todos</option>{% for x in ['proposto','ratificado','rejeitado'] %}<option value="{{ x }}" {{ 'selected' if filtros.status == x }}>{{ x }}</option>{% endfor %}</select></div>
+      <div class="field"><label>Início do período</label><input type="date" name="inicio" value="{{ filtros.inicio or '' }}" /></div>
+      <div class="field"><label>Fim do período</label><input type="date" name="fim" value="{{ filtros.fim or '' }}" /></div>
+      <div class="field"><label>Data</label><select name="data_desconhecida"><option value="">Todas</option><option value="sim" {{ 'selected' if filtros.data_desconhecida == 'sim' }}>desconhecida</option><option value="nao" {{ 'selected' if filtros.data_desconhecida == 'nao' }}>conhecida</option></select></div>
+      <div class="field"><label>Região</label><input name="regiao" value="{{ filtros.regiao or '' }}" /></div>
+      <div class="field"><label>Setor</label><input name="setor" value="{{ filtros.setor or '' }}" /></div>
+      <div class="field"><label>Domínio</label><input name="dominio" value="{{ filtros.dominio or '' }}" /></div>
+      <div class="field"><label>Origem</label><select name="origem"><option value="">Todas</option>{% for x in ['humano','maquina','novidade','legado'] %}<option value="{{ x }}" {{ 'selected' if filtros.origem == x }}>{{ x }}</option>{% endfor %}</select></div>
+      <div class="field"><label>Coleta</label><select name="origem_coleta"><option value="">Todas</option><option value="rotina" {{ 'selected' if filtros.origem_coleta == 'rotina' }}>rotina</option><option value="descoberta" {{ 'selected' if filtros.origem_coleta == 'descoberta' }}>descoberta</option></select></div>
+      <div class="field"><label>Confiança disponível</label><select name="confianca"><option value="">Todas</option>{% for x in ['baixa','media','alta'] %}<option value="{{ x }}" {{ 'selected' if filtros.confianca == x }}>{{ x }}</option>{% endfor %}</select></div>
+      <div class="field"><label>Evidência</label><select name="evidencia"><option value="">Qualquer</option><option value="sim" {{ 'selected' if filtros.evidencia == 'sim' }}>presente</option><option value="nao" {{ 'selected' if filtros.evidencia == 'nao' }}>ausente</option></select></div>
+      <div class="field"><label>Mínimo de documentos</label><input type="number" min="0" name="min_documentos" value="{{ filtros.min_documentos if filtros.min_documentos is not none else '' }}" /></div>
+      <div class="field"><label>Campanha</label><select name="campanha"><option value="">Qualquer</option><option value="sim" {{ 'selected' if filtros.campanha == 'sim' }}>vinculada</option><option value="nao" {{ 'selected' if filtros.campanha == 'nao' }}>sem vínculo</option></select></div>
+    </div></details>
+    <div class="field-row"><button class="btn-primary" type="submit">Aplicar filtros</button><a class="btn" href="/explorar">Limpar todos</a></div>
+  </form>
+
+  <p class="catalog-views"><a href="/explorar/campanhas">Campanhas</a> · <a href="/explorar/documentos">Documentos</a> · <a href="/explorar/fontes">Documentos e fontes</a></p>
+  <div class="catalog-facets" aria-label="Facetas">
+    {% for nome, valores in facetas.items() %}{% if valores %}<div><strong>{{ nome|replace('_', ' ') }}</strong>{% for item in valores[:6] %}<a href="{{ filtros.url_para(nome, item.valor) }}">{{ item.valor }} ({{ item.n }})</a>{% endfor %}</div>{% endif %}{% endfor %}
+  </div>
+
+  <div class="page-head catalog-list-head"><h2>{{ total }} ação(ões)</h2><form method="get"><input type="hidden" name="categoria" value="{{ filtros.categoria or '' }}" /><label>Ordenar <select name="ordenar">{% for chave, rotulo in [('data','data'),('criado','criação'),('revisado','revisão'),('confianca','confiança'),('documentos','documentos')] %}<option value="{{ chave }}" {{ 'selected' if filtros.ordenar == chave }}>{{ rotulo }}</option>{% endfor %}</select></label><input type="hidden" name="direcao" value="{{ filtros.direcao }}" /><button>Ordenar</button></form></div>
+  {% if eventos %}<div class="table-wrap"><table><thead><tr><th>Data</th><th>Ação</th><th>Categoria</th><th>Países</th><th>Status</th><th>Proveniência</th><th>Confiança</th><th>Fontes</th></tr></thead><tbody>{% for e in eventos %}<tr><td>{{ e.data_inicio or 'desconhecida' }}</td><td><a href="/explorar/eventos/{{ e.id }}">{{ e.titulo }}</a></td><td>{{ e.categoria_efetiva|rotulo_a }}</td><td>{{ e.paises or '—' }}</td><td>{{ e.status_verificacao }}</td><td>{{ e.proveniencia }}</td><td>{% if e.confianca_calibrada is not none %}calibrada: {{ '%.0f%%'|format(e.confianca_calibrada * 100) }}{% elif e.confianca_bruta is not none %}declarada: {{ '%.0f%%'|format(e.confianca_bruta * 100) }}{% else %}amostra insuficiente{% endif %}</td><td>{{ e.n_fontes }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<div class="card"><p class="empty-note">Nenhuma ação corresponde a esta combinação de filtros. Limpe um filtro ou explore outro período.</p></div>{% endif %}
+  {% if paginas > 1 %}<nav class="pagination" aria-label="Paginação">{% if filtros.pagina > 1 %}<a href="{{ filtros.url(pagina=filtros.pagina - 1) }}">← anterior</a>{% endif %}<span>Página {{ filtros.pagina }} de {{ paginas }}</span>{% if filtros.pagina < paginas %}<a href="{{ filtros.url(pagina=filtros.pagina + 1) }}">próxima →</a>{% endif %}</nav>{% endif %}
+{% endblock %}

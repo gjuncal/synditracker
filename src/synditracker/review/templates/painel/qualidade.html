@@ -4,7 +4,7 @@
   <div class="page-head">
     <div>
       <h1>Confiabilidade</h1>
-      <p>Dá para confiar nestes números? Concordância entre codificadores e taxa de erro medida por amostragem.</p>
+      <p>Erros da IA, contexto, incerteza, exemplos e capacidade de revisão humana.</p>
     </div>
   </div>
 
@@ -15,66 +15,108 @@
 
   {% include "painel/_rodape_proveniencia.html" %}
 
+  <div class="card" style="margin-bottom: var(--space-4)">
+    <h3>Iniciar rodada de QA</h3>
+    <p class="meta">A probabilística estima erro populacional. A dirigida encontra problemas e nunca entra nessa taxa.</p>
+    <div class="field-row">
+      <form method="post" action="/painel/qualidade/amostrar" class="field-row">
+        <input type="hidden" name="tipo" value="probabilistica" />
+        <div class="field"><label for="semente">Semente</label><input id="semente" name="semente" type="number" placeholder="automática" /></div>
+        <button type="submit" class="btn-primary">Sortear amostra probabilística</button>
+      </form>
+      <form method="post" action="/painel/qualidade/amostrar">
+        <input type="hidden" name="tipo" value="dirigida" />
+        <button type="submit">Criar fila dirigida</button>
+      </form>
+    </div>
+    {% if request.query_params.get('selecionados') %}
+    <p class="qa-callout">Rodada #{{ request.query_params.get('rodada') or request.query_params.get('rodada_criada') }} criada: {{ request.query_params.get('selecionados') }} de {{ request.query_params.get('populacao') }} propostas selecionadas.</p>
+    {% endif %}
+  </div>
+
+  {% if rodadas_qa %}
+  <div class="tabs" aria-label="Rodadas de QA">
+    {% for r in rodadas_qa %}
+      {% if r.tipo == 'probabilistica' %}<a href="/painel/qualidade?rodada={{ r.id }}" class="{{ 'active' if rodada_selecionada == r.id }}">Rodada #{{ r.id }} · {{ r.revisados }}/{{ r.selecionados }}</a>{% endif %}
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <div class="stat-row">
+    <div class="stat">Sorteados <strong>{{ relatorio_qa.n_amostrado }}</strong></div>
+    <div class="stat">Revisados <strong>{{ relatorio_qa.n_respondido }}</strong></div>
+    <div class="stat">Pendentes <strong>{{ relatorio_qa.n_pendente }}</strong></div>
+    <div class="stat">Não avaliáveis <strong>{{ relatorio_qa.n_nao_avaliavel }}</strong></div>
+    <div class="stat">Taxa global <strong>{% if relatorio_qa.taxa_erro_geral_ponderada is not none %}{{ "%.1f"|format(relatorio_qa.taxa_erro_geral_ponderada * 100) }}%{% else %}amostra insuficiente{% endif %}</strong></div>
+  </div>
+  {% if relatorio_qa.ic_95_geral %}
+  <p class="meta">IC 95% global [{{ "%.1f"|format(relatorio_qa.ic_95_geral[0] * 100) }}%, {{ "%.1f"|format(relatorio_qa.ic_95_geral[1] * 100) }}%] · {{ relatorio_qa.metodo_ic }}. Não resposta é excluída e publicada separadamente; não é imputada como acerto.</p>
+  {% endif %}
+
+  <h2 style="margin: var(--space-5) 0 var(--space-3)">Saúde e capacidade da fila</h2>
+  <div class="stat-row">
+    <div class="stat">Pendentes <strong>{{ saude_fila.pendentes }}</strong><small>{{ saude_fila.pendentes_mais_7d }} há ≥7 dias · {{ saude_fila.pendentes_mais_30d }} há ≥30 dias</small></div>
+    <div class="stat">Últimos 7 dias <strong>{{ saude_fila.chegadas_7d }} → {{ saude_fila.conclusoes_7d }}</strong><small>chegadas → conclusões</small></div>
+    <div class="stat">Tempo mediano <strong>{% if saude_fila.mediana_segundos is not none %}{{ "%.0f"|format(saude_fila.mediana_segundos) }}s{% else %}sem dados{% endif %}</strong></div>
+    <div class="stat">Tempo p95 <strong>{% if saude_fila.p95_segundos is not none %}{{ "%.0f"|format(saude_fila.p95_segundos) }}s{% else %}sem dados{% endif %}</strong></div>
+    <div class="stat">Minutos/decisão útil <strong>{% if saude_fila.minutos_por_decisao_util is not none %}{{ "%.1f"|format(saude_fila.minutos_por_decisao_util) }}{% else %}sem dados{% endif %}</strong></div>
+  </div>
+  {% if fila_qa %}
+  <div class="card"><h3>Próximos casos</h3><ul>{% for item in fila_qa %}<li><a href="/eventos/{{ item.evento_id }}">Evento #{{ item.evento_id }}</a> · {{ item.estado }} · {{ item.tipo_rodada }} · <span class="mono">{{ item.estrato }}</span></li>{% endfor %}</ul></div>
+  {% endif %}
+
   {% macro alpha_card(titulo, resultado) %}
   <div class="card">
     <h3>{{ titulo }}</h3>
     <div class="alpha-card">
-      {% if resultado.alpha is not none %}
-      <div class="alpha-value">{{ "%.3f"|format(resultado.alpha) }}</div>
-      {% else %}
-      <div class="alpha-value na">sem dados</div>
-      {% endif %}
-      <div class="alpha-meta">
-        {{ resultado.n_unidades_multiplas }} de {{ resultado.n_unidades }} unidade(s) com ≥2 codificadores ·
-        variante <strong>{{ resultado.variante }}</strong>
-      </div>
+      {% if resultado.alpha is not none %}<div class="alpha-value">{{ "%.3f"|format(resultado.alpha) }}</div>{% else %}<div class="alpha-value na">sem dados</div>{% endif %}
+      <div class="alpha-meta">{{ resultado.n_unidades_multiplas }} de {{ resultado.n_unidades }} unidade(s) com ≥2 codificadores · variante <strong>{{ resultado.variante }}</strong></div>
     </div>
   </div>
   {% endmacro %}
 
-  <p style="color: var(--text-muted); font-size: 0.85rem; margin-bottom: var(--space-3)">
-    Mesmo cálculo de <a href="/concordancia">/concordancia</a> — os números aqui têm que bater
-    exatamente com os de lá (é o teste de aceite que prova que esta tela não introduziu uma
-    segunda definição da métrica).
-  </p>
+  <h2 style="margin: var(--space-5) 0 var(--space-3)">Concordância entre revisores</h2>
   <div class="painel-grid">
     {{ alpha_card("Camada A — repertório", resultado_a) }}
     {{ alpha_card("Camada B — recurso mobilizado", resultado_b) }}
-  </div>
-  <div style="margin-top: var(--space-4)">
     {{ alpha_card("Camada C — capacidades de campanha", resultado_c) }}
   </div>
 
-  <h2 style="margin: var(--space-5) 0 var(--space-3)">Taxa de erro por estrato (amostragem de QA)</h2>
+  <h2 style="margin: var(--space-5) 0 var(--space-3)">Erro por estrato</h2>
   {% if relatorio_qa.por_estrato %}
-  <div class="card chart-card">
-    <p style="color: var(--text-muted); font-size: 0.82rem">% de erro por estrato (repertório × região × idioma) — barra em destaque quando &gt;10%.</p>
-    {{ grafico_estratos | safe }}
-  </div>
-  <div class="card">
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>Estrato</th><th>N amostrado</th><th>Corretos</th><th>Taxa de erro</th><th>IC 95% (Wilson)</th></tr></thead>
-        <tbody>
-          {% for e in relatorio_qa.por_estrato %}
-          <tr>
-            <td class="mono">{{ e.estrato }}</td>
-            <td class="mono">{{ e.n_amostrado }}</td>
-            <td class="mono">{{ e.n_corretos }}</td>
-            <td class="mono">{{ "%.1f"|format(e.taxa_erro * 100) }}%</td>
-            <td class="mono">[{{ "%.1f"|format(e.ic_95[0] * 100) }}%, {{ "%.1f"|format(e.ic_95[1] * 100) }}%]</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  </div>
+  <div class="card chart-card"><p class="meta">% de erro; “parcial” conta como erro da tarefa exata.</p>{{ grafico_estratos | safe }}</div>
+  <div class="card"><div class="table-wrap"><table>
+    <thead><tr><th>Estrato</th><th>População</th><th>Sorteados</th><th>Revisados</th><th>Pendentes</th><th>Não avaliáveis</th><th>Parciais</th><th>Erro</th><th>IC 95%</th></tr></thead>
+    <tbody>{% for e in relatorio_qa.por_estrato %}<tr>
+      <td class="mono"><a href="/painel/qualidade?{% if rodada_selecionada %}rodada={{ rodada_selecionada }}&amp;{% endif %}corte=estrato&amp;valor={{ e.estrato|urlencode }}">{{ e.estrato }}</a></td><td>{{ e.populacao if e.populacao is not none else '?' }}</td><td>{{ e.n_amostrado }}</td><td>{{ e.n_respondido }}</td><td>{{ e.n_pendente }}</td><td>{{ e.n_nao_avaliavel }}</td><td>{{ e.n_parciais }}</td>
+      <td>{% if e.taxa_erro is not none %}{{ "%.1f"|format(e.taxa_erro * 100) }}%{% else %}não estimável{% endif %}</td>
+      <td>{% if e.ic_95 %}[{{ "%.1f"|format(e.ic_95[0] * 100) }}%, {{ "%.1f"|format(e.ic_95[1] * 100) }}%]{% else %}—{% endif %}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div></div>
   {% else %}
-  <div class="card"><p class="empty-note">
-    Nenhuma amostra de QA revisada ainda. Fora das verticais de foco, a codificação é de
-    máquina — a defesa metodológica passa a ser esta amostra, não "revisamos tudo"
-    (PRECOLETA.md §8). Até existir amostra, não há taxa de erro para exibir aqui —
-    mostrar um número inventado seria pior que mostrar "sem dados".
-  </p></div>
+  <div class="card"><p class="empty-note">Nenhuma amostra de QA revisada ainda. Até existir julgamento probabilístico, a taxa de erro permanece “amostra insuficiente”.</p></div>
   {% endif %}
+
+  <h2 style="margin: var(--space-5) 0 var(--space-3)">Contextos do erro</h2>
+  {% if cortes_qa %}
+  <div class="card"><div class="table-wrap"><table>
+    <thead><tr><th>Corte</th><th>Valor</th><th>Revisados / sorteados</th><th>Erro</th><th>IC 95%</th><th>Exemplos</th></tr></thead>
+    <tbody>{% for c in cortes_qa %}<tr><td>{{ c.corte }}</td><td class="mono">{{ c.valor }}</td><td>{{ c.n }} / {{ c.amostrado }}</td><td>{% if c.taxa is not none %}{{ "%.1f"|format(c.taxa * 100) }}%{% else %}—{% endif %}</td><td>{% if c.ic %}[{{ "%.1f"|format(c.ic[0] * 100) }}%, {{ "%.1f"|format(c.ic[1] * 100) }}%]{% else %}—{% endif %}</td><td><a href="/painel/qualidade?{% if rodada_selecionada %}rodada={{ rodada_selecionada }}&amp;{% endif %}corte={{ c.chave|urlencode }}&amp;valor={{ c.valor|urlencode }}">abrir</a></td></tr>{% endfor %}</tbody>
+  </table></div></div>
+  {% else %}<div class="card"><p class="empty-note">Sem julgamentos para cortar por idioma, região, fonte, modelo ou prompt.</p></div>{% endif %}
+
+  <div class="painel-grid" style="margin-top: var(--space-4)">
+    <div class="card"><h3>Classificação de repertório</h3>{% if classificacao.f1_macro is not none %}<p>Precisão macro {{ "%.1f"|format(classificacao.precisao_macro * 100) }}% · recall macro {{ "%.1f"|format(classificacao.recall_macro * 100) }}% · macro-F1 {{ "%.1f"|format(classificacao.f1_macro * 100) }}%</p><p class="meta">Calculado nos pares respondidos; não é publicado como estimativa populacional quando houver não resposta.</p>{% else %}<p class="empty-note">Sem pares comparáveis.</p>{% endif %}</div>
+    <div class="card"><h3>Confiança e schema</h3><p>Brier bruto: {% if brier_bruto is not none %}{{ "%.3f"|format(brier_bruto) }}{% else %}amostra insuficiente{% endif %}</p><p>ECE bruto: {% if ece_bruta is not none %}{{ "%.3f"|format(ece_bruta) }}{% else %}amostra insuficiente{% endif %}</p><p>JSON/schema válido: {% if json_total %}{{ json_validos }}/{{ json_total }}{% else %}sem saída vinculada{% endif %}</p></div>
+  </div>
+  {% if classificacao.matriz %}<div class="card"><h3>Matriz de confusão (humano × proposta)</h3><div class="table-wrap"><table><thead><tr><th>Humano</th><th>Proposta</th><th>N</th></tr></thead><tbody>{% for esperado, previsto, n in classificacao.matriz %}<tr><td>{{ esperado|rotulo_a }}</td><td>{{ previsto|rotulo_a }}</td><td><a href="/painel/qualidade?{% if rodada_selecionada %}rodada={{ rodada_selecionada }}&amp;{% endif %}corte=matriz&amp;valor={{ (esperado ~ '|' ~ previsto)|urlencode }}">{{ n }}</a></td></tr>{% endfor %}</tbody></table></div></div>{% endif %}
+
+  <h2 style="margin: var(--space-5) 0 var(--space-3)">Erros e exemplos</h2>
+  {% if feedback_taxonomia %}<div class="card"><div class="tag-list">{% for tipo, n in feedback_taxonomia %}<a class="pill" href="/painel/qualidade?tipo_feedback={{ tipo|urlencode }}">{{ tipo }} · {{ n }}</a>{% endfor %}</div></div>{% endif %}
+  {% if exemplos_erro %}<div class="card"><ul>{% for e in exemplos_erro %}<li><a href="/eventos/{{ e.evento_id }}">Evento #{{ e.evento_id }}</a> · {{ e.resultado }} · {{ e.proposta_valor|rotulo_a }} → {{ e.valor_novo|rotulo_a }}</li>{% endfor %}</ul></div>{% endif %}
+  {% if exemplos_feedback %}<div class="card"><h3>Feedback recente</h3><ul>{% for e in exemplos_feedback %}<li><a href="/eventos/{{ e.evento_id }}">Evento #{{ e.evento_id }}</a> · {{ e.tipo_erro }} · {{ e.valor_anterior or '—' }} → {{ e.valor_novo or '—' }}</li>{% endfor %}</ul></div>{% endif %}
+
+  <h2 style="margin: var(--space-5) 0 var(--space-3)">Gate de calibração</h2>
+  {% if calibracoes %}<div class="card"><div class="table-wrap"><table><thead><tr><th>ID</th><th>Escopo</th><th>Treino / validação</th><th>Brier</th><th>ECE</th><th>Estado</th></tr></thead><tbody>{% for c in calibracoes %}<tr><td>#{{ c.id }}</td><td class="mono">{{ c.modelo_versao }} · {{ c.prompt_versao }} · {{ c.codebook_versao }}</td><td>{{ c.n_treino }} / {{ c.n_validacao }}</td><td>{% if c.brier_bruto is not none %}{{ "%.3f"|format(c.brier_bruto) }} → {{ "%.3f"|format(c.brier_calibrado) }}{% else %}não validado{% endif %}</td><td>{% if c.ece_bruto is not none %}{{ "%.3f"|format(c.ece_bruto) }} → {{ "%.3f"|format(c.ece_calibrado) }}{% else %}não validado{% endif %}</td><td>{{ c.estado }}</td></tr>{% endfor %}</tbody></table></div></div>
+  {% else %}<div class="card"><p class="empty-note">Amostra insuficiente: nenhum calibrador passou por 200 pares de treino e validação independente adicional. A interface não apresenta confiança como calibrada.</p></div>{% endif %}
 {% endblock %}

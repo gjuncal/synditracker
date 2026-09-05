@@ -10,6 +10,7 @@ from __future__ import annotations
 import sys
 import threading
 import time
+from collections import defaultdict
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import NoReturn
@@ -17,6 +18,9 @@ from typing import NoReturn
 import typer
 from rich.console import Console
 from rich.table import Table
+
+from synditracker.baseline import gerar as gerar_baseline
+from synditracker.baseline import para_json as baseline_para_json
 
 # O codebook e as mensagens da CLI são em pt-BR; o console do Windows costuma abrir em
 # cp1252/cp850, que corrompe acentos e travessões. Forçar UTF-8 nos streams do processo.
@@ -28,7 +32,7 @@ if sys.platform == "win32":
 from synditracker.coding.codebook import CodebookError, load_codebook
 from synditracker.db import repo
 from synditracker.db.connection import connect
-from synditracker.db.migrate import apply_migrations
+from synditracker.db.migrate import apply_migrations, pending_versions
 from synditracker.db.repo import table_counts
 from synditracker.eval.harness import GoldEvento, carregar_gold
 from synditracker.extract.ladder import extrair as extrair_ladder
@@ -43,9 +47,15 @@ from synditracker.llm.client import extract
 from synditracker.llm.router import RouterError, TierConfig, load_tiers, resolver_tier
 from synditracker.llm.schemas import ExtracaoEvento, TriagemResultado
 from synditracker.resolve.entities import seed_from_gazetteer
+from synditracker.sample import service as qa_service
 from synditracker.settings import Settings, get_settings
-from synditracker.sort.calibration import MIN_PARES_CALIBRACAO, CalibracaoInsuficiente
-from synditracker.sort.calibration import treinar as treinar_calibracao
+from synditracker.sort.calibration import (
+    MIN_PARES_CALIBRACAO,
+    MIN_PARES_VALIDACAO,
+    CalibracaoInsuficiente,
+    ParCalibracao,
+    treinar_validado,
+)
 
 app = typer.Typer(
     name="synditracker",
@@ -68,9 +78,17 @@ def init(
 
     conn = connect(settings.resolved_db_path)
     try:
-        applied = apply_migrations(conn)
+        backup_path: Path | None = None
+        if pending_versions(conn):
+            carimbo = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+            backup_path = (
+                settings.resolved_db_path.parent / "backups" / f"antes-migracao-{carimbo}.db"
+            )
+        applied = apply_migrations(conn, backup_path=backup_path)
         if applied:
             console.print(f"[green]Migrações aplicadas:[/green] {applied}")
+            if backup_path is not None:
+                console.print(f"[dim]Backup pré-migração: {backup_path}[/dim]")
         else:
             console.print("[dim]Banco já está na versão mais recente.[/dim]")
 
@@ -95,6 +113,32 @@ def init(
         conn.close()
 
     console.print(f"[bold green]OK[/bold green] — banco em {settings.resolved_db_path}")
+
+
+@app.command()
+def baseline() -> None:
+    """Emite um snapshot sanitizado e reproduzível da base local (M0)."""
+    settings = get_settings()
+    if not settings.resolved_db_path.exists():
+        console.print("[yellow]Banco ausente[/yellow] — rode `synditracker init` primeiro.")
+        raise typer.Exit(code=1)
+    conn = connect(settings.resolved_db_path)
+    try:
+        console.print(
+            baseline_para_json(
+                gerar_baseline(
+                    conn,
+                    db_path=settings.resolved_db_path,
+                    config_paths=(
+                        settings.sources_path, settings.gazetteer_path,
+                        settings.gazetteer_descoberta_path, settings.tiers_path,
+                        settings.codebook_path,
+                    ),
+                )
+            )
+        )
+    finally:
+        conn.close()
 
 
 @app.command()
@@ -422,9 +466,12 @@ def _agora() -> str:
 @app.command()
 def process(
     stage: str = typer.Option(
-        ..., help="tier0 | tier1 | tier2 | sort | campaign | pra_b | pra_c"
+        ..., help="tier0 | tier1 | tier2 | sort | finalize | campaign | pra_b | pra_c"
     ),
     limit: int | None = typer.Option(None),
+    varredura_id: int | None = typer.Option(
+        None, help="Varredura a fechar (obrigatório para --stage finalize)"
+    ),
 ) -> None:
     """Roda um estágio da cascata. tier0 (M3), tier1 (M4), tier2 (M5), campaign (M6) e
     pra_b/pra_c (Camadas B/C — proposta por LLM, humano sempre ratifica) implementados."""
@@ -436,6 +483,11 @@ def process(
         _process_tier2(limit)
     elif stage == "sort":
         _process_sort(limit)
+    elif stage == "finalize":
+        if varredura_id is None:
+            console.print("[red]Informe --varredura-id para o finalizador.[/red]")
+            raise typer.Exit(code=1)
+        _process_finalize(varredura_id)
     elif stage == "campaign":
         _process_campaign()
     elif stage == "pra_b":
@@ -445,7 +497,7 @@ def process(
     else:
         console.print(
             f"[yellow]`process --stage {stage}` ainda não implementado[/yellow] — só "
-            "tier0, tier1, tier2, sort, campaign, pra_b e pra_c existem até agora. "
+            "tier0, tier1, tier2, sort, finalize, campaign, pra_b e pra_c existem até agora. "
             "Ver IMPLEMENTATION_PLAN.md §7 e DESIGN.md §6."
         )
         raise typer.Exit(code=1)
@@ -542,6 +594,23 @@ def _process_campaign() -> None:
     )
 
 
+def _process_finalize(varredura_id: int) -> None:
+    settings = get_settings()
+    conn = connect(settings.resolved_db_path)
+    try:
+        metricas = stages.rodar_finalizador_varredura(conn, varredura_id)
+    except ValueError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+    finally:
+        conn.close()
+    console.print(
+        f"Varredura {varredura_id}: métricas {metricas.estado} — "
+        f"{metricas.documentos} documento(s), {metricas.eventos} evento(s), "
+        f"{metricas.chamadas_llm} chamada(s) LLM."
+    )
+
+
 def _process_sort(limit: int | None) -> None:
     """Sorter sobre documento de VARREDURA — taxonomia global do codebook, não a peneira
     Amazon do Tier 0. É o estágio que faz a descoberta ir a algum lugar: antes dele,
@@ -555,6 +624,10 @@ def _process_sort(limit: int | None) -> None:
     conn = connect(settings.resolved_db_path)
     try:
         r = stages.rodar_sort(conn, settings, limit=limit)
+        finalizadas = [
+            stages.rodar_finalizador_varredura(conn, varredura_id)
+            for varredura_id in repo.varreduras_com_metricas_pendentes(conn)
+        ]
     except EstagioError as exc:
         _print_estagio_error(exc)
         conn.close()
@@ -572,6 +645,8 @@ def _process_sort(limit: int | None) -> None:
         if destino in r.por_rota:
             tabela.add_row(f"  → {destino}", str(r.por_rota[destino]))
     tabela.add_row("Custo", f"US$ {r.custo_usd:.4f}")
+    if finalizadas:
+        tabela.add_row("Varreduras reconciliadas", str(len(finalizadas)))
     console.print(tabela)
 
     taxa = r.taxa_outro
@@ -842,16 +917,14 @@ def calibrar(
         stages.ALVO_CALIBRACAO_REPERTORIO, help="Por enquanto só 'repertorio'."
     ),
 ) -> None:
-    """Treina a calibração de confiança a partir das ratificações humanas.
+    """Treina e valida a calibração em uma partição independente por evento.
 
     A confiança auto-relatada por LLM é notoriamente mal calibrada — rotear com ela é
     enganar a si mesmo (`sort/calibration.py`). Este comando pega os eventos que um
     humano ratificou, compara o rótulo do modelo com o do revisor e ajusta uma
-    regressão isotônica. Enquanto não houver pares suficientes, o pipeline segue com o
-    teto conservador de 0,85, e este comando diz quantas ratificações ainda faltam.
-
-    Retreinar é seguro e idempotente: a calibração é derivada de `codificacao` e
-    substituída inteira a cada execução.
+    regressão isotônica. São necessários 200 pares para ajuste e mais 50 para validação.
+    Modelo, prompt, schema e codebook não são misturados. O artefato é imutável e só
+    entra no roteamento quando Brier e ECE melhoram fora do treino.
     """
     if alvo != stages.ALVO_CALIBRACAO_REPERTORIO:
         console.print(
@@ -864,32 +937,105 @@ def calibrar(
     settings = get_settings()
     conn = connect(settings.resolved_db_path)
     try:
-        pares = repo.pares_calibracao_repertorio(conn)
+        todos = repo.pares_calibracao_repertorio_versionados(conn)
+        por_escopo: dict[
+            tuple[str, str, str, str], list[repo.ParCalibracaoEscopoDB]
+        ] = defaultdict(list)
+        for par in todos:
+            chave = (
+                par.modelo_versao, par.prompt_versao,
+                par.schema_versao, par.codebook_versao,
+            )
+            por_escopo[chave].append(par)
+        if not por_escopo:
+            console.print("[yellow]Nenhum par humano × máquina utilizável.[/yellow]")
+            raise typer.Exit(code=1)
+        escopo, pares_db = max(por_escopo.items(), key=lambda item: len(item[1]))
+        modelo, prompt, schema, codebook = escopo
+        pares = [
+            ParCalibracao(
+                confianca=par.confianca, acertou=par.acertou,
+                grupo=f"evento:{par.evento_id}",
+            )
+            for par in pares_db
+        ]
         try:
-            cal = treinar_calibracao(pares, alvo=alvo)
+            validacao = treinar_validado(pares, alvo=alvo)
         except CalibracaoInsuficiente:
-            faltam = MIN_PARES_CALIBRACAO - len(pares)
+            minimo = MIN_PARES_CALIBRACAO + MIN_PARES_VALIDACAO
+            faltam = max(0, minimo - len(pares))
             console.print(
-                f"[yellow]{len(pares)} ratificação(ões) utilizável(is)[/yellow] — faltam "
-                f"{faltam} para os {MIN_PARES_CALIBRACAO} mínimos.\n"
+                f"[yellow]{len(pares)} par(es) no maior escopo homogêneo[/yellow] — faltam "
+                f"ao menos {faltam} para {MIN_PARES_CALIBRACAO} de treino + "
+                f"{MIN_PARES_VALIDACAO} de validação.\n"
                 "O pipeline continua descontando a confiança para 0,85 até lá "
                 "(nada quebra; só não há calibração medida)."
             )
             raise typer.Exit(code=1) from None
 
-        repo.salvar_calibracao(
-            conn, alvo=alvo, xs=list(cal.xs), ys=list(cal.ys),
-            n_treino=cal.n_treino, ece=cal.ece, treinada_em=_agora(),
+        cal = validacao.calibracao
+        artefato_id = repo.salvar_calibracao_versionada(
+            conn, alvo=alvo, dataset_versao=validacao.dataset_versao,
+            modelo_versao=modelo, prompt_versao=prompt, schema_versao=schema,
+            codebook_versao=codebook, xs=list(cal.xs), ys=list(cal.ys),
+            n_treino=cal.n_treino, n_validacao=validacao.n_validacao,
+            brier_bruto=validacao.brier_bruto,
+            brier_calibrado=validacao.brier_calibrado,
+            ece_bruto=validacao.ece_bruto, ece_calibrado=validacao.ece_calibrado,
+            aprovada=validacao.aprovada, criada_em=_agora(),
         )
         conn.commit()
-        acertos = sum(1 for _, acertou in pares if acertou)
+        estado = "aprovada e ativada" if validacao.aprovada else "reprovada"
+        cor = "green" if validacao.aprovada else "yellow"
         console.print(
-            f"[green]Calibração '{alvo}' treinada[/green] — {cal.n_treino} pares, "
-            f"{acertos} acertos ({acertos / cal.n_treino:.1%}), ECE {cal.ece:.3f}.\n"
-            "[dim]`process --stage sort` já passa a usá-la no roteamento.[/dim]"
+            f"[{cor}]Calibração #{artefato_id} {estado}[/{cor}] — "
+            f"{cal.n_treino} treino + {validacao.n_validacao} validação; "
+            f"Brier {validacao.brier_bruto:.3f} → {validacao.brier_calibrado:.3f}; "
+            f"ECE {validacao.ece_bruto:.3f} → {validacao.ece_calibrado:.3f}."
         )
+        if not validacao.aprovada:
+            console.print(
+                "[dim]O artefato fica auditável, mas o pipeline mantém a confiança não calibrada "
+                "com desconto conservador.[/dim]"
+            )
+            raise typer.Exit(code=1)
     finally:
         conn.close()
+
+
+@app.command("qa-amostrar")
+def qa_amostrar(
+    tipo: str = typer.Option(
+        "probabilistica", help="probabilistica (estima erro) | dirigida (encontra problemas)"
+    ),
+    semente: int = typer.Option(42, help="Semente reproduzível da rodada probabilística."),
+    fracao: float = typer.Option(0.05, min=0.001, max=1.0),
+    minimo_estrato: int = typer.Option(5, min=1),
+    limite_dirigido: int = typer.Option(50, min=1),
+) -> None:
+    """Cria uma rodada auditável de QA sem misturar amostra e busca dirigida."""
+    if tipo not in {"probabilistica", "dirigida"}:
+        console.print("[red]tipo deve ser 'probabilistica' ou 'dirigida'[/red]")
+        raise typer.Exit(code=2)
+    settings = get_settings()
+    conn = connect(settings.resolved_db_path)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        rodada_id, populacao_n, selecionados = qa_service.criar_rodada(
+            conn, tipo=tipo, semente=semente, criada_em=_agora(),
+            criada_por="cli:qa-amostrar", fracao_alvo=fracao,
+            n_min=minimo_estrato, limite_dirigido=limite_dirigido,
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    console.print(
+        f"[green]Rodada de QA #{rodada_id} criada[/green] — {selecionados} de "
+        f"{populacao_n} propostas; finalidade {tipo}."
+    )
 
 
 @app.command(name="eval")

@@ -360,6 +360,32 @@ textarea { resize: vertical; min-height: 3.5em; line-height: 1.5; }
   border-left: 2px solid var(--border); color: var(--text-muted); font-size: 0.82rem;
 }
 
+.qa-callout {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0.75rem 0 1rem;
+  padding: 0.8rem 0.9rem;
+  border-left: 4px solid var(--accent);
+  background: var(--accent-soft);
+  border-radius: 6px;
+}
+
+.qa-callout small { color: var(--text-muted); }
+
+.feedback-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.45rem 1rem;
+  margin: 1rem 0;
+  padding: 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.feedback-grid legend { font-weight: 650; padding: 0 0.35rem; }
+.feedback-grid label { font-size: 0.82rem; }
+.qa-nao-resposta { margin-top: 0.65rem; flex-wrap: wrap; }
+
 .alpha-card { display: flex; gap: var(--space-5); align-items: baseline; flex-wrap: wrap; }
 .alpha-value { font-family: var(--font-mono); font-size: 2.2rem; font-variant-numeric: tabular-nums; }
 .alpha-value.na { color: var(--text-muted); font-size: 1.3rem; }
@@ -393,6 +419,32 @@ textarea { resize: vertical; min-height: 3.5em; line-height: 1.5; }
 .chart-card svg { display: block; width: 100%; height: auto; }
 .painel-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-5); }
 @media (max-width: 900px) { .painel-grid { grid-template-columns: 1fr; } }
+
+/* M2 — catálogo: interfaces densas continuam legíveis e funcionam sem JavaScript. */
+.catalog-counts { display:flex; flex-wrap:wrap; gap:var(--space-2); margin:var(--space-3) 0 var(--space-4); }
+.catalog-counts a { background:var(--surface-2); border:1px solid var(--border); border-radius:var(--radius); padding:var(--space-2) var(--space-3); color:var(--text-muted); text-decoration:none; font-size:.82rem; }
+.catalog-counts strong { color:var(--text); font-family:var(--font-mono); }
+.catalog-filters { margin-bottom:var(--space-4); }
+.catalog-filters details { margin:var(--space-3) 0; }
+.catalog-filters summary { cursor:pointer; color:var(--text-muted); font-size:.86rem; }
+.catalog-facets { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:var(--space-3); margin:var(--space-3) 0 var(--space-4); }
+.catalog-views { margin:var(--space-3) 0; font-size:.86rem; }
+.catalog-facets div { display:flex; flex-direction:column; gap:3px; font-size:.78rem; }
+.catalog-facets strong { text-transform:uppercase; letter-spacing:.04em; color:var(--text-muted); font-size:.7rem; }
+.catalog-list-head { margin-top:var(--space-4); align-items:center; }
+.catalog-list-head h2 { margin:0; }
+.table-wrap { overflow-x:auto; border:1px solid var(--border); border-radius:var(--radius); }
+.table-wrap table { width:100%; border-collapse:collapse; font-size:.84rem; }
+.table-wrap th, .table-wrap td { text-align:left; vertical-align:top; padding:var(--space-2) var(--space-3); border-bottom:1px solid var(--border); }
+.table-wrap th { background:var(--surface-2); white-space:nowrap; }
+.table-wrap tbody tr:last-child td { border-bottom:0; }
+.pagination { display:flex; justify-content:center; align-items:center; gap:var(--space-4); margin:var(--space-4) 0; font-size:.86rem; }
+.catalog-detail-grid { display:grid; grid-template-columns:1fr 1fr; gap:var(--space-4); margin:var(--space-4) 0; }
+.catalog-document { display:flex; flex-direction:column; padding:var(--space-3) 0; border-bottom:1px solid var(--border); }
+.catalog-document span { color:var(--text-muted); font-size:.8rem; margin-top:3px; }
+blockquote { border-left:3px solid var(--accent); margin:var(--space-3) 0; padding:var(--space-2) var(--space-3); background:var(--surface-2); font-size:.9rem; }
+blockquote footer { margin-top:var(--space-2); color:var(--text-muted); font-size:.75rem; }
+@media (max-width:900px) { .catalog-detail-grid { grid-template-columns:1fr; } }
 
 /* ── Semáforo de estado — tela Início, substitui a tabela de terminal do `doctor` ── */
 .statusbar {

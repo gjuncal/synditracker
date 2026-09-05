@@ -7,6 +7,7 @@ compartilhado entre requisições além do codebook (imutável durante a sessão
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -16,6 +17,7 @@ from fastapi.templating import Jinja2Templates
 from synditracker.coding.codebook import load_codebook
 from synditracker.db import repo
 from synditracker.db.connection import connect
+from synditracker.jobs import stages
 from synditracker.jobs.agendador import Agendador
 from synditracker.jobs.runner import JobManager
 from synditracker.review import uiconfig
@@ -30,6 +32,18 @@ def create_app(settings: Settings, *, codificador_id: str, codificador_rotulo: s
 
     conn = connect(settings.resolved_db_path)
     try:
+        agora = datetime.now(UTC).isoformat()
+        repo.recuperar_varreduras_orfas(
+            conn, agora=agora, ttl_segundos=settings.execucao_ttl_segundos
+        )
+        repo.recuperar_runs_orfaos(
+            conn, agora=agora, ttl_segundos=settings.execucao_ttl_segundos
+        )
+        # Uma queda entre a persistência e o fechamento deixa todos os fatos prontos,
+        # mas a telemetria parcial. Repetir só o finalizador é seguro e a nova `run`
+        # fica ligada à tentativa interrompida por `retry_de_run_id`.
+        for varredura_id in repo.varreduras_prontas_para_finalizar(conn):
+            stages.rodar_finalizador_varredura(conn, varredura_id)
         repo.upsert_codificador(conn, id=codificador_id, tipo="humano", rotulo=codificador_rotulo)
     finally:
         conn.close()
@@ -93,6 +107,7 @@ def create_app(settings: Settings, *, codificador_id: str, codificador_rotulo: s
         comecar,
         concordancia,
         eventos,
+        explorar,
         fila,
         fontes,
         inicio,
@@ -106,6 +121,7 @@ def create_app(settings: Settings, *, codificador_id: str, codificador_rotulo: s
     app.include_router(inicio.router)
     app.include_router(fila.router)
     app.include_router(eventos.router)
+    app.include_router(explorar.router)
     app.include_router(campanhas.router)
     app.include_router(concordancia.router)
     app.include_router(fontes.router)

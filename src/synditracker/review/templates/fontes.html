@@ -4,14 +4,14 @@
   <div class="page-head">
     <div>
       <h1>Saúde das fontes</h1>
-      <p>Taxa de extração vazia, último fetch e funil por tier — M2 exige &lt;5% de extração vazia por fonte.</p>
+      <p>Taxa de extração vazia, última coleta e rendimento de cada fonte.</p>
     </div>
   </div>
 
   <div class="funnel" style="margin-bottom: var(--space-5)">
     <div class="funnel-step"><span class="n">{{ funil.documentos_coletados }}</span><span class="label">Coletados</span></div>
-    <div class="funnel-step"><span class="n">{{ funil.passaram_tier0 }}</span><span class="label">Passaram Tier 0</span></div>
-    <div class="funnel-step"><span class="n">{{ funil.relevantes_tier1 }}</span><span class="label">Relevantes Tier 1</span></div>
+    <div class="funnel-step"><span class="n">{{ funil.passaram_tier0 }}</span><span class="label">Passaram na seleção inicial</span></div>
+    <div class="funnel-step"><span class="n">{{ funil.relevantes_tier1 }}</span><span class="label">Classificados como relevantes</span></div>
     <div class="funnel-step"><span class="n">{{ funil.viraram_evento }}</span><span class="label">Viraram evento</span></div>
   </div>
 
@@ -20,15 +20,15 @@
       <table>
         <thead>
           <tr>
-            <th>Fonte</th><th>Tier</th><th>Idioma</th><th>Status</th><th>Último fetch</th>
-            <th>Docs</th><th>Extração vazia</th><th>Tier0→Tier1→Evento</th>
+            <th>Fonte</th>{% if modo_avancado() %}<th>Estágio técnico</th>{% endif %}<th>Idioma</th><th>Status</th><th>Última coleta</th>
+            <th>Documentos</th><th>Extração vazia</th><th>Seleção → relevância → evento</th>
           </tr>
         </thead>
         <tbody>
           {% for f in saude %}
           <tr>
             <td><strong>{{ f.slug }}</strong><br /><span class="meta" style="color: var(--text-muted); font-size: 0.78rem">{{ f.publisher }}</span></td>
-            <td class="mono">{{ f.tier }}</td>
+            {% if modo_avancado() %}<td class="mono" title="Tier é a modalidade técnica de ingestão da fonte.">{{ f.tier }}</td>{% endif %}
             <td class="mono">{{ f.idioma }}</td>
             <td><span class="pill {{ 'pill--ratificado' if f.ativa else 'pill--rejeitado' }}">{{ "ativa" if f.ativa else "inativa" }}</span></td>
             <td class="mono">{{ f.ultimo_fetch[:16] if f.ultimo_fetch else "nunca" }}</td>
@@ -37,11 +37,11 @@
               <div class="bar {{ 'warn' if f.taxa_extracao_vazia > 0.05 else '' }}"><span style="width: {{ (f.taxa_extracao_vazia * 100)|round(1) }}%"></span></div>
               <span class="mono" style="font-size: 0.78rem">{{ "%.1f"|format(f.taxa_extracao_vazia * 100) }}%</span>
             </td>
-            <td class="mono">{{ f.passaram_tier0 }} → {{ f.relevantes_tier1 }} → {{ f.viraram_evento }}</td>
+            <td class="mono" title="Documentos que passaram pela seleção inicial, foram classificados como relevantes e viraram uma ação.">{{ f.passaram_tier0 }} → {{ f.relevantes_tier1 }} → {{ f.viraram_evento }}</td>
           </tr>
           {% endfor %}
           {% if not saude %}
-          <tr><td colspan="8" class="empty-note">Nenhuma fonte no registro — rode `synditracker init`.</td></tr>
+          <tr><td colspan="{{ 8 if modo_avancado() else 7 }}" class="empty-note">Nenhuma fonte cadastrada ainda. Adicione um feed abaixo ou importe a configuração inicial.</td></tr>
           {% endif %}
         </tbody>
       </table>

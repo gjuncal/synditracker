@@ -9,12 +9,15 @@ função isotônica é uma escada monótona — dois arrays reproduzem a prediç
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass
 
 import numpy as np
 from sklearn.isotonic import IsotonicRegression
 
 MIN_PARES_CALIBRACAO = 200
+MIN_PARES_VALIDACAO = 50
 DESCONTO_SEM_CALIBRACAO = 0.85
 
 
@@ -29,6 +32,25 @@ class Calibracao:
     ys: tuple[float, ...]
     n_treino: int
     ece: float
+
+
+@dataclass(frozen=True)
+class ParCalibracao:
+    confianca: float
+    acertou: bool
+    grupo: str
+
+
+@dataclass(frozen=True)
+class CalibracaoValidada:
+    calibracao: Calibracao
+    dataset_versao: str
+    n_validacao: int
+    brier_bruto: float
+    brier_calibrado: float
+    ece_bruto: float
+    ece_calibrado: float
+    aprovada: bool
 
 
 def treinar(pares: list[tuple[float, bool]], *, alvo: str) -> Calibracao:
@@ -55,6 +77,81 @@ def treinar(pares: list[tuple[float, bool]], *, alvo: str) -> Calibracao:
         ys=tuple(ys.tolist()),
         n_treino=len(pares),
         ece=valor_ece,
+    )
+
+
+def _brier(confiancas: list[float], acertos: list[float]) -> float:
+    if not confiancas:
+        return 0.0
+    return float(np.mean([(c - a) ** 2 for c, a in zip(confiancas, acertos, strict=True)]))
+
+
+def versao_dataset(pares: list[ParCalibracao]) -> str:
+    """Hash reproduzível do conjunto, incluindo grupos usados na separação."""
+    serializado = json.dumps(
+        sorted((p.grupo, round(p.confianca, 12), p.acertou) for p in pares),
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(serializado.encode("utf-8")).hexdigest()[:16]
+
+
+def treinar_validado(
+    pares: list[ParCalibracao], *, alvo: str
+) -> CalibracaoValidada:
+    """Ajusta em grupos de treino e decide o gate em grupos independentes.
+
+    São exigidos 200 pares de treino *mais* 50 de validação. A ordenação por hash do
+    grupo torna a partição reproduzível e mantém todas as observações da mesma família
+    documental/evento do mesmo lado. A versão só é aprovada quando Brier e ECE na
+    validação melhoram em relação à confiança bruta.
+    """
+    grupos = sorted(
+        {p.grupo for p in pares},
+        key=lambda grupo: hashlib.sha256(grupo.encode("utf-8")).hexdigest(),
+    )
+    if len(pares) < MIN_PARES_CALIBRACAO + MIN_PARES_VALIDACAO:
+        raise CalibracaoInsuficiente(
+            f"{len(pares)} pares — são necessários {MIN_PARES_CALIBRACAO} para ajuste e "
+            f"{MIN_PARES_VALIDACAO} independentes para validação de '{alvo}'."
+        )
+    if len(grupos) < 2:
+        raise CalibracaoInsuficiente("a calibração exige ao menos duas famílias independentes")
+
+    grupos_validacao: set[str] = set()
+    n_validacao = 0
+    for grupo in grupos:
+        tamanho_grupo = sum(p.grupo == grupo for p in pares)
+        if len(pares) - n_validacao - tamanho_grupo < MIN_PARES_CALIBRACAO:
+            continue
+        grupos_validacao.add(grupo)
+        n_validacao += tamanho_grupo
+        if n_validacao >= MIN_PARES_VALIDACAO:
+            break
+    treino = [p for p in pares if p.grupo not in grupos_validacao]
+    validacao = [p for p in pares if p.grupo in grupos_validacao]
+    if len(treino) < MIN_PARES_CALIBRACAO or len(validacao) < MIN_PARES_VALIDACAO:
+        raise CalibracaoInsuficiente(
+            "não foi possível formar treino/validação mínimos sem separar uma família"
+        )
+
+    calibracao = treinar([(p.confianca, p.acertou) for p in treino], alvo=alvo)
+    brutas = [p.confianca for p in validacao]
+    acertos = [1.0 if p.acertou else 0.0 for p in validacao]
+    calibradas = [aplicar(calibracao, confianca) for confianca in brutas]
+    brier_bruto = _brier(brutas, acertos)
+    brier_calibrado = _brier(calibradas, acertos)
+    ece_bruto = ece(brutas, acertos)
+    ece_calibrado = ece(calibradas, acertos)
+    return CalibracaoValidada(
+        calibracao=calibracao,
+        dataset_versao=versao_dataset(pares),
+        n_validacao=len(validacao),
+        brier_bruto=brier_bruto,
+        brier_calibrado=brier_calibrado,
+        ece_bruto=ece_bruto,
+        ece_calibrado=ece_calibrado,
+        aprovada=brier_calibrado < brier_bruto and ece_calibrado < ece_bruto,
     )
 
 

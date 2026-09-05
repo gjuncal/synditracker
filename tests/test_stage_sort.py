@@ -34,6 +34,7 @@ import pytest
 from synditracker.coding.codebook import load_codebook
 from synditracker.db import repo
 from synditracker.jobs import stages
+from synditracker.llm.router import load_tiers, resolver_tier
 from synditracker.settings import Settings, get_settings
 from synditracker.sort.classifier import versao_prompt
 from synditracker.sort.router import rotear
@@ -75,6 +76,25 @@ def _documento(
         conn, fonte_id=fonte_id, url_canonica=f"https://e.org/{n}", content_hash=f"h{n}",
         titulo=f"doc {n}", texto="Trabalhadores entraram em greve na fábrica.",
         data_pub=None, idioma="pt", coletado_em=_agora(), varredura_id=varredura_id,
+    )
+
+
+def _salvar_calibracao_aprovada(
+    conn: sqlite3.Connection, settings: Settings
+) -> None:
+    tier4 = resolver_tier(load_tiers(settings.tiers_path), 4)
+    codebook = load_codebook(settings.codebook_path)
+    prompt = versao_prompt(
+        codebook=codebook, prompts_dir=settings.prompts_dir, prompt_nome=tier4.prompt
+    )
+    repo.salvar_calibracao_versionada(
+        conn, alvo=stages.ALVO_CALIBRACAO_REPERTORIO, dataset_versao="teste",
+        modelo_versao=f"{tier4.provider}/{tier4.model}", prompt_versao=prompt,
+        schema_versao=stages.SCHEMA_CALIBRACAO_REPERTORIO,
+        codebook_versao=codebook.versao, xs=[0.0, 1.0], ys=[0.0, 0.4],
+        n_treino=200, n_validacao=50, brier_bruto=0.2, brier_calibrado=0.1,
+        ece_bruto=0.2, ece_calibrado=0.1, aprovada=True,
+        criada_em="2026-08-27T00:00:00Z",
     )
 
 
@@ -425,11 +445,7 @@ class TestInstrumentoECalibracao:
         vezes" — evidência que só existe porque alguém ratificou. Com ela, o evento cai
         abaixo do limiar baixo e vai para revisão em vez de `proposto`."""
         monkeypatch.setattr(settings, "openrouter_api_key", "k")
-        repo.salvar_calibracao(
-            migrated_conn, alvo=stages.ALVO_CALIBRACAO_REPERTORIO,
-            xs=[0.0, 1.0], ys=[0.0, 0.4], n_treino=200, ece=0.03,
-            treinada_em="2026-08-27T00:00:00Z",
-        )
+        _salvar_calibracao_aprovada(migrated_conn, settings)
         fonte_id = _fonte(migrated_conn)
         _documento(migrated_conn, fonte_id, 1, varredura_id=_varredura(migrated_conn))
         respx_mock.post("https://openrouter.ai/api/v1/chat/completions").mock(
@@ -452,11 +468,7 @@ class TestInstrumentoECalibracao:
         """Uma calibração que mudasse no meio da execução tornaria as rotas da primeira
         metade incomparáveis com as da segunda, sem nada no banco registrando a troca."""
         monkeypatch.setattr(settings, "openrouter_api_key", "k")
-        repo.salvar_calibracao(
-            migrated_conn, alvo=stages.ALVO_CALIBRACAO_REPERTORIO,
-            xs=[0.0, 1.0], ys=[0.0, 0.4], n_treino=200, ece=0.03,
-            treinada_em="2026-08-27T00:00:00Z",
-        )
+        _salvar_calibracao_aprovada(migrated_conn, settings)
         fonte_id = _fonte(migrated_conn)
         varredura_id = _varredura(migrated_conn)
         for n in (1, 2, 3):

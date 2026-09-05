@@ -9,13 +9,16 @@ import pytest
 
 from synditracker.sort.calibration import (
     MIN_PARES_CALIBRACAO,
+    MIN_PARES_VALIDACAO,
     CalibracaoInsuficiente,
+    ParCalibracao,
     aplicar,
     aplicar_sem_calibracao,
     desserializar,
     ece,
     serializar,
     treinar,
+    treinar_validado,
 )
 
 
@@ -78,3 +81,38 @@ def test_ece_vazio_e_zero() -> None:
 
 def test_min_pares_calibracao_e_200() -> None:
     assert MIN_PARES_CALIBRACAO == 200
+
+
+def test_gate_usa_200_treino_mais_validacao_independente() -> None:
+    pares = [
+        ParCalibracao(
+            confianca=0.9 if i % 2 else 0.1,
+            acertou=bool(i % 2),
+            grupo=f"evento:{i}",
+        )
+        for i in range(MIN_PARES_CALIBRACAO + MIN_PARES_VALIDACAO)
+    ]
+    resultado = treinar_validado(pares, alvo="repertorio")
+    assert resultado.calibracao.n_treino >= MIN_PARES_CALIBRACAO
+    assert resultado.n_validacao >= MIN_PARES_VALIDACAO
+    assert resultado.brier_calibrado <= resultado.brier_bruto
+    assert resultado.aprovada is True
+
+
+def test_gate_recusa_quando_so_existem_os_200_do_ajuste() -> None:
+    pares = [ParCalibracao(0.9, True, f"evento:{i}") for i in range(MIN_PARES_CALIBRACAO)]
+    with pytest.raises(CalibracaoInsuficiente):
+        treinar_validado(pares, alvo="repertorio")
+
+
+def test_gate_nao_ativa_calibrador_sem_melhora_fora_do_treino() -> None:
+    pares = [
+        ParCalibracao(float(i % 2), bool(i % 2), f"evento:{i}")
+        for i in range(MIN_PARES_CALIBRACAO + MIN_PARES_VALIDACAO)
+    ]
+
+    resultado = treinar_validado(pares, alvo="repertorio")
+
+    assert resultado.brier_bruto == resultado.brier_calibrado == 0.0
+    assert resultado.ece_bruto == resultado.ece_calibrado == 0.0
+    assert resultado.aprovada is False

@@ -33,6 +33,7 @@ from synditracker.settings import Settings
 _ETAPAS_DESCOBERTA: tuple[tuple[str, str], ...] = (
     ("varrer", "Procurando fontes que ainda não conhecemos"),
     ("classificar", "Lendo o que foi encontrado"),
+    ("finalizar", "Conferindo e fechando as métricas"),
 )
 
 
@@ -84,11 +85,44 @@ def _parar(estado: JobState, chave: str, parada: stages.Parada) -> None:
         estado.erro_codigo = "orcamento"
 
 
+def _finalizar_varredura(
+    estado: JobState, settings: Settings, varredura_id: int
+) -> bool:
+    etapa = _etapa(estado, "finalizar")
+    etapa.status = "rodando"
+    conn = connect(settings.resolved_db_path)
+    try:
+        metricas = stages.rodar_finalizador_varredura(
+            conn,
+            varredura_id,
+            progress=_progress_de(estado, "finalizar"),
+        )
+    except Exception as exc:  # noqa: BLE001 — falha operacional vira estado visível do job
+        etapa.status = "erro"
+        estado.status = "erro"
+        estado.erro = f"Não foi possível finalizar a varredura: {exc}"
+        estado.erro_codigo = "finalizador"
+        return False
+    finally:
+        conn.close()
+    etapa.detalhe = (
+        f"{metricas.documentos} documento(s), {metricas.eventos} evento(s), "
+        f"{metricas.chamadas_llm} chamada(s)"
+    )
+    etapa.status = "concluida"
+    if metricas.estado == "parcial":
+        estado.avisos.append(
+            "A telemetria ficou parcial porque ainda há documentos para classificar; "
+            "uma nova tentativa continuará apenas o que falta."
+        )
+    return True
+
+
 
 def rodar_cadeia_descoberta(
     estado: JobState, cancelar: threading.Event, settings: Settings
 ) -> None:
-    """A cadeia da varredura: `sweep` → `process --stage sort`. É o botão "Descobrir
+    """A cadeia da varredura: `sweep` → Sorter → finalizador. É o botão "Descobrir
     fontes novas" da tela Início.
 
     **Não é a cadeia de rotina com outro nome, e misturar as duas seria um defeito
@@ -148,6 +182,7 @@ def rodar_cadeia_descoberta(
     try:
         r_sort = stages.rodar_sort(
             conn, settings, orcamento_mensal_usd=teto,
+            varredura_id=r_sweep.varredura_id,
             progress=_progress_de(estado, "classificar"), cancel=cancelar,
         )
     except stages.EstagioError as exc:
@@ -155,18 +190,23 @@ def rodar_cadeia_descoberta(
         estado.status = "erro"
         estado.erro = str(exc)
         estado.erro_codigo = exc.codigo
+        _finalizar_varredura(estado, settings, r_sweep.varredura_id)
         return
     finally:
         conn.close()
 
     estado.custo_usd += r_sort.custo_usd
     if r_sort.parada:
+        _finalizar_varredura(estado, settings, r_sweep.varredura_id)
         _parar(estado, "classificar", r_sort.parada)
         return
     etapa.detalhe = (
         f"{r_sort.acao_sindical} ação(ões) sindical(is), {r_sort.descartados} descartada(s)"
     )
     etapa.status = "concluida"
+
+    if not _finalizar_varredura(estado, settings, r_sweep.varredura_id):
+        return
 
     # Canário da decisão travada nº 9 — sem ele o seletor apodrece em silêncio. Vai para
     # `avisos` porque é para o usuário ver ANTES de rodar de novo, não depois.
