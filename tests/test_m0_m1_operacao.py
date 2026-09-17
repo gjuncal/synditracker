@@ -45,13 +45,27 @@ def test_proveniencia_null_e_legado_e_total_reconcilia(migrated_conn: sqlite3.Co
         migrated_conn, humano, rota="humano", confianca_crua=0.8,
         confianca_calibrada=0.8, vertical_foco=False,
     )
+    repo.upsert_codificador(
+        migrated_conn, id="llm:teste", tipo="llm", rotulo="LLM de teste"
+    )
+    repo.upsert_codificador(
+        migrated_conn, id="humano:teste", tipo="humano", rotulo="Humano de teste"
+    )
+    repo.inserir_codificacao(
+        migrated_conn, evento_id=maquina, camada="A", valor="greve_total",
+        codificador_id="llm:teste", codebook_versao="teste", criado_em=_agora(),
+    )
+    repo.inserir_codificacao(
+        migrated_conn, evento_id=humano, camada="A", valor="greve_total",
+        codificador_id="humano:teste", codebook_versao="teste", criado_em=_agora(),
+    )
 
     rodape = metrics.rodape_de_eventos(migrated_conn)
 
     assert legado
-    assert (rodape.total, rodape.propostos_maquina, rodape.legado) == (3, 1, 1)
+    assert (rodape.total, rodape.origem_maquina, rodape.origem_legada) == (3, 1, 1)
     assert rodape.total == (
-        rodape.propostos_maquina + rodape.novidade + rodape.incerto + rodape.legado + 1
+        rodape.origem_humana + rodape.origem_maquina + rodape.origem_legada
     )
 
 
@@ -76,8 +90,24 @@ def test_finalizador_de_varredura_recalcula_sem_duplicar(migrated_conn: sqlite3.
     evento_id = repo.inserir_evento(
         migrated_conn, tipo_repertorio="greve_total", data_inicio=None, data_fim=None,
         escala=None, criado_em=_agora(), criado_por="pipeline",
+        varredura_origem_id=varredura_id,
     )
     repo.vincular_documento_evento(migrated_conn, documento_id, evento_id)
+    campanha_criada = repo.inserir_campanha(
+        migrated_conn,
+        nome="Criada nesta varredura",
+        corpo_coordenador_id=None,
+        evidencia_coordenacao="teste",
+        varredura_origem_id=varredura_id,
+    )
+    campanha_existente = repo.inserir_campanha(
+        migrated_conn,
+        nome="Já existente",
+        corpo_coordenador_id=None,
+        evidencia_coordenacao="teste",
+    )
+    repo.vincular_campanha_evento(migrated_conn, campanha_criada, evento_id)
+    repo.vincular_campanha_evento(migrated_conn, campanha_existente, evento_id)
     migrated_conn.execute(
         """INSERT INTO llm_call
            (run_id, tier, provider, model, prompt_versao, documento_id, tokens_in,
@@ -91,25 +121,34 @@ def test_finalizador_de_varredura_recalcula_sem_duplicar(migrated_conn: sqlite3.
 
     primeira = stages.rodar_finalizador_varredura(migrated_conn, varredura_id)
     segunda = stages.rodar_finalizador_varredura(migrated_conn, varredura_id)
+    migrated_conn.execute(
+        "UPDATE evento SET status_verificacao = 'ratificado' WHERE id = ?", (evento_id,)
+    )
+    terceira = stages.rodar_finalizador_varredura(migrated_conn, varredura_id)
     linha = migrated_conn.execute(
         "SELECT * FROM varredura WHERE id = ?", (varredura_id,)
     ).fetchone()
 
     assert linha is not None
     assert (
-        linha["chamadas_llm"], linha["tokens_economizados"],
-        linha["novos_para_revisao"], linha["documentos_extraidos"],
+        linha["chamadas_llm"], linha["tokens_economizados"], linha["tokens_cache_lidos"],
+        linha["novos_para_revisao"], linha["aguardando_revisao"],
+        linha["documentos_extraidos"],
         linha["documentos_classificados"], linha["eventos_criados"],
-        linha["campanhas_criadas"], linha["rejeicoes"], linha["custo_usd"],
-    ) == (1, 25, 1, 2, 2, 1, 0, 1, 0.001)
+        linha["campanhas_criadas"], linha["campanhas_relacionadas"],
+        linha["rejeicoes"], linha["custo_usd"],
+    ) == (1, 0, 25, 1, 0, 2, 2, 1, 1, 2, 1, 0.001)
     assert linha["duracao_ms"] >= 0
     assert linha["estado_metricas"] == "final"
     assert primeira == segunda
+    assert primeira.novos_para_revisao == terceira.novos_para_revisao == 1
+    assert primeira.aguardando_revisao == 1
+    assert terceira.aguardando_revisao == 0
     assert linha["metricas_finalizadas_em"] is not None
     assert migrated_conn.execute(
         "SELECT COUNT(*) AS n FROM run WHERE comando = ?",
         (f"finalize sweep:{varredura_id}",),
-    ).fetchone()["n"] == 2
+    ).fetchone()["n"] == 3
 
 
 def test_recuperacao_de_orfa_preserva_estagio(migrated_conn: sqlite3.Connection) -> None:
@@ -203,9 +242,21 @@ def test_sorter_pode_isolar_documentos_da_varredura_atual(
 
 
 def test_baseline_e_sanitizado_e_reproduz_contadores(migrated_conn: sqlite3.Connection) -> None:
-    _fonte(migrated_conn)
-    baseline = gerar(migrated_conn)
+    fonte_id = _fonte(migrated_conn)
+    repo.inserir_documento(
+        migrated_conn, fonte_id=fonte_id, url_canonica="https://exemplo.test/baseline",
+        content_hash="baseline", titulo="segredo", texto="conteudo muito sensivel",
+        data_pub=None, idioma="es", coletado_em=_agora(), dominio="exemplo.test",
+    )
+    baseline = gerar(
+        migrated_conn, tipo_base="teste_sintetico", revisao_codigo="abc123"
+    )
 
     assert baseline.contadores["fonte"] == 1
-    assert "texto" not in str(baseline).lower()
-    assert baseline.schema_versoes[-1] == 11
+    assert baseline.contadores["documento"] == 1
+    assert baseline.distribuicoes["documentos_por_idioma"] == {"es": 1}
+    assert baseline.distribuicoes["documentos_por_dominio"] == {"exemplo.test": 1}
+    assert "conteudo muito sensivel" not in str(baseline).lower()
+    assert baseline.tipo_base == "teste_sintetico"
+    assert baseline.revisao_codigo == "abc123"
+    assert baseline.schema_versoes[-1] == 16

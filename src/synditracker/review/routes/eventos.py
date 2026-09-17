@@ -50,7 +50,7 @@ def _evento_contexto(conn: sqlite3.Connection, evento_id: int) -> dict[str, Any]
     camada_b = [c for c in codificacoes if c.camada == "B"]
 
     spans_por_doc: dict[int, list[repo.SpanDB]] = {}
-    for c in camada_a:
+    for c in [*camada_a, *camada_b]:
         for s in c.spans:
             spans_por_doc.setdefault(s.documento_id, []).append(s)
 
@@ -72,6 +72,7 @@ def _evento_contexto(conn: sqlite3.Connection, evento_id: int) -> dict[str, Any]
         "paises": repo.paises_de_evento(conn, evento_id),
         "camada_a": camada_a,
         "camada_b": camada_b,
+        "avaliacoes_b": repo.avaliacoes_pra(conn, evento_id=evento_id, camada="B"),
         "spans_por_doc": spans_por_doc,
         "texto_renderizado": texto_renderizado,
         "sugestao_tipo": sugestao_tipo,

@@ -55,6 +55,9 @@
       <div class="card">
         <h3>Camada C — capacidades</h3>
         <p style="font-size: 0.82rem">Só existe no nível de campanha — articulação e intermediação carregam o peso analítico do transnacional.</p>
+        {% for avaliacao in avaliacoes_c %}
+        <p class="cod-nota"><strong>Estado da avaliação:</strong> {{ avaliacao.estado }} — {{ avaliacao.justificativa }}</p>
+        {% endfor %}
         <form
           hx-post="/campanhas/{{ campanha.id }}/camada-c"
           hx-target="#camada-c-lista"

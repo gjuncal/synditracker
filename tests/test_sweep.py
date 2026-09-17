@@ -160,6 +160,10 @@ def test_429_aplica_backoff_e_nao_derruba(
         "SELECT backoff_ate FROM alvo_fronteira WHERE tipo = 'consulta'"
     ).fetchone()
     assert alvo["backoff_ate"] is not None
+    diagnostico = migrated_conn.execute(
+        "SELECT provedor, status, erro_tipo, fetches_sucesso FROM diagnostico_varredura"
+    ).fetchone()
+    assert tuple(diagnostico) == ("falso", "limite_taxa", "limite_taxa", 0)
 
 
 def test_orcamento_fetches_nunca_e_ultrapassado(
@@ -309,7 +313,7 @@ def test_relata_qual_provedor_respondeu(
     cascata = ProvedorEmCascata([principal, reserva])
 
     registrar_alvo(
-        migrated_conn, tipo="consulta", chave="greve sourcelang:por",
+        migrated_conn, tipo="consulta", chave="greve sourcecountry:BR sourcelang:por",
         modalidade="consulta", idioma="pt", criado_em=_agora(),
     )
     respx_mock.get("https://exemplo.invalid/robots.txt").mock(return_value=httpx.Response(404))
@@ -329,6 +333,70 @@ def test_relata_qual_provedor_respondeu(
 
     assert resultado.sucessos_por_provedor == {"bing": 1}
     assert resultado.provedores_suspensos == ("gdelt",)
+    diagnostico = migrated_conn.execute(
+        "SELECT provedor, pais, status, provedor_suspenso FROM diagnostico_varredura"
+    ).fetchone()
+    assert tuple(diagnostico) == ("bing", "BR", "ok", 1)
+    tentativas = migrated_conn.execute(
+        """SELECT provedor, status, suspenso_apos
+           FROM diagnostico_tentativa_provedor ORDER BY ordem"""
+    ).fetchall()
+    assert [tuple(row) for row in tentativas] == [
+        ("gdelt", "429", 1),
+        ("bing", "ok", 0),
+    ]
+
+
+def test_diagnostico_alterna_provedor_por_consulta_corrente(
+    migrated_conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    from synditracker.discover.cascata import ProvedorEmCascata
+
+    class _Provedor:
+        def __init__(self, nome: str, respostas: list[ResultadoBusca]) -> None:
+            self.nome = nome
+            self.respostas = respostas
+            self.i = 0
+
+        def buscar(
+            self, consulta: str, *, idioma: str | None = None,
+            maxrecords: int = 75, timespan: str = "7d",
+        ) -> ResultadoBusca:
+            resposta = self.respostas[min(self.i, len(self.respostas) - 1)]
+            self.i += 1
+            return resposta
+
+    principal = _Provedor(
+        "principal",
+        [ResultadoBusca(status="ok", artigos=()), ResultadoBusca(status="erro", erro="x")],
+    )
+    reserva = _Provedor("reserva", [ResultadoBusca(status="ok", artigos=())])
+    for chave in ('"greve" sourcelang:por', '"strike" sourcelang:eng'):
+        registrar_alvo(
+            migrated_conn, tipo="consulta", chave=chave, modalidade="consulta",
+            idioma="pt", criado_em=_agora(),
+        )
+
+    executar(
+        migrated_conn,
+        gazetteer_descoberta=_gazetteer_descoberta(),
+        fetcher=_FetcherProibidoDryRun(),  # type: ignore[arg-type]
+        raw_base=tmp_path,
+        run_id=None,
+        orcamento_fetches=10,
+        orcamento_llm=0,
+        orcamento_revisao=0,
+        provedor_busca=ProvedorEmCascata([principal, reserva]),
+        k_alvos=2,
+    )
+
+    provedores = [
+        row["provedor"]
+        for row in migrated_conn.execute(
+            "SELECT provedor FROM diagnostico_varredura ORDER BY id"
+        )
+    ]
+    assert provedores == ["principal", "reserva"]
 
 
 # ═══ A fronteira cresce (onda 3.1, MELHORIAS_DESCOBERTA.md) ═══

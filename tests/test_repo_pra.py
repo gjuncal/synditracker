@@ -113,7 +113,10 @@ def test_campanhas_pendentes_camada_c_encontra_campanha(
     pendentes = repo.campanhas_pendentes_camada_c(migrated_conn)
     assert [c.campanha_id for c in pendentes] == [campanha_id]
     assert "coincidência" in pendentes[0].evidencia_coordenacao
-    assert "greve_total" in pendentes[0].eventos_resumo
+    assert len(pendentes[0].evidencias) == 2
+    assert {e.texto for e in pendentes[0].evidencias} == {
+        "Greve no Brasil.", "Greve na Alemanha."
+    }
 
 
 def test_campanhas_pendentes_camada_c_ignora_ja_processada(

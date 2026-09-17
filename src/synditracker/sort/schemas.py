@@ -20,7 +20,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, create_model, model_validator
 
 from synditracker.coding.codebook import Codebook
-from synditracker.models import Nivel
+from synditracker.models import Nivel, TipoOrganizacao
 
 
 class Span(BaseModel):
@@ -44,6 +44,7 @@ class Ator(BaseModel):
     model_config = ConfigDict(extra="forbid")
     nome: str = Field(description="Nome da organização/sindicato. Nunca nome de indivíduo.")
     nivel: Nivel
+    tipo: TipoOrganizacao = "sindicato"
     papel: str | None = None
 
 

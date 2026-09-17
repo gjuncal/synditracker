@@ -50,9 +50,14 @@ def _ambiente_sem_credenciais(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from synditracker import settings as settings_mod
+    from synditracker.ingest import fetch as fetch_mod
 
     for var in _VARS_DE_CHAVE:
         monkeypatch.delenv(var, raising=False)
     env_vazio = tmp_path_factory.mktemp("envfile") / ".env"
     env_vazio.write_text("", encoding="utf-8")
     monkeypatch.setitem(settings_mod.Settings.model_config, "env_file", str(env_vazio))
+    # Fixtures HTTP usam domínios reservados (.example/.invalid), que não possuem DNS
+    # público. A resolução é simulada para a rota mockada chegar ao Fetcher; testes de
+    # hardening passam resolvedor próprio e continuam cobrindo o bloqueio real.
+    monkeypatch.setattr(fetch_mod, "_resolver", lambda _host: ("8.8.8.8",))

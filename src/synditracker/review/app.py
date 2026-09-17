@@ -10,9 +10,11 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.middleware.base import RequestResponseEndpoint
 
 from synditracker.coding.codebook import load_codebook
 from synditracker.db import repo
@@ -36,9 +38,7 @@ def create_app(settings: Settings, *, codificador_id: str, codificador_rotulo: s
         repo.recuperar_varreduras_orfas(
             conn, agora=agora, ttl_segundos=settings.execucao_ttl_segundos
         )
-        repo.recuperar_runs_orfaos(
-            conn, agora=agora, ttl_segundos=settings.execucao_ttl_segundos
-        )
+        repo.recuperar_runs_orfaos(conn, agora=agora, ttl_segundos=settings.execucao_ttl_segundos)
         # Uma queda entre a persistência e o fechamento deixa todos os fatos prontos,
         # mas a telemetria parcial. Repetir só o finalizador é seguro e a nova `run`
         # fica ligada à tentativa interrompida por `retry_de_run_id`.
@@ -98,6 +98,24 @@ def create_app(settings: Settings, *, codificador_id: str, codificador_rotulo: s
     app.state.agendador = Agendador(settings, app.state.jobs)
     if uiconfig.carregar(settings.ui_config_path).coleta_automatica:
         app.state.agendador.iniciar()
+
+    @app.middleware("http")
+    async def cabecalhos_seguros(request: Request, call_next: RequestResponseEndpoint) -> Response:
+        """A UI é local; CSP impede que um template volte a depender de CDN."""
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+            origin = request.headers.get("origin")
+            esperado = f"{request.url.scheme}://{request.headers.get('host', '')}"
+            if origin is not None and origin != esperado:
+                return PlainTextResponse("origem da requisição inválida", status_code=403)
+        response = await call_next(request)
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; base-uri 'self'; form-action 'self'; "
+            "frame-ancestors 'none'; object-src 'none'; script-src 'self'; "
+            "style-src 'self'; img-src 'self' data:"
+        )
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "same-origin"
+        return response
 
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 

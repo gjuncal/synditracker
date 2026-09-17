@@ -34,7 +34,10 @@ class GeradorEmbeddings:
 
     @property
     def dim(self) -> int:
-        return int(self._modelo.get_embedding_dimension())
+        dimensao = self._modelo.get_embedding_dimension()
+        if dimensao is None:
+            raise RuntimeError("o modelo de embeddings não informou sua dimensão")
+        return int(dimensao)
 
     @property
     def nome_modelo(self) -> str:

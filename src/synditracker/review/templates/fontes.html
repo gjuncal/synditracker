@@ -30,7 +30,10 @@
             <td><strong>{{ f.slug }}</strong><br /><span class="meta" style="color: var(--text-muted); font-size: 0.78rem">{{ f.publisher }}</span></td>
             {% if modo_avancado() %}<td class="mono" title="Tier é a modalidade técnica de ingestão da fonte.">{{ f.tier }}</td>{% endif %}
             <td class="mono">{{ f.idioma }}</td>
-            <td><span class="pill {{ 'pill--ratificado' if f.ativa else 'pill--rejeitado' }}">{{ "ativa" if f.ativa else "inativa" }}</span></td>
+            <td>
+              <span class="pill {{ 'pill--ratificado' if f.estado_descoberta == 'ativa' else ('pill--rejeitado' if f.estado_descoberta == 'suspensa' else 'pill--proposto') }}">{{ f.estado_descoberta|replace('_', ' ') }}</span>
+              {% if f.motivo_suspensao %}<br /><span class="meta">{{ f.motivo_suspensao }}</span>{% endif %}
+            </td>
             <td class="mono">{{ f.ultimo_fetch[:16] if f.ultimo_fetch else "nunca" }}</td>
             <td class="mono">{{ f.total_documentos }}</td>
             <td style="min-width: 140px">

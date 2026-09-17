@@ -5,10 +5,9 @@ classifica depois. `sweep` só popula `documento` (com `varredura_id`, já filtr
 Tier 0-D de descoberta) e atualiza a fronteira — a decisão fila humana vs. reservatório é
 do Sorter (M2.7, um `process --stage sort` futuro), que ainda não existe neste módulo.
 
-Escopo desta versão (M2.6): sem LLM (o `orcamento_llm` é recebido e gravado, mas fica em
-0 de uso até M2.7), sem bandit de verdade (frequência simples — ver discover/frontier.py),
-sem indução de wrapper (M2.8, gateada). Documentos que reprovam o Tier 0-D **não são
-persistidos** — custo zero é o ponto do Tier 0-D, guardar o que ele reprova anularia isso.
+M4 separa descoberta e processamento por uma fila persistente. O HTML integral de um
+rejeitado não entra no banco: fica somente um trecho limitado, hash e motivo durante a
+janela de auditoria. A política adaptativa continua desligada até o gate factual.
 """
 
 from __future__ import annotations
@@ -24,17 +23,18 @@ from urllib.parse import urljoin
 from lxml import html as lxml_html
 
 from synditracker.db import repo
-from synditracker.discover import frontier
+from synditracker.discover import budget, candidates, frontier
 from synditracker.discover.bing import BingNews
 from synditracker.discover.cascata import ProvedorEmCascata
 from synditracker.discover.frontier import Alvo, aplicar_backoff, registrar_resultado, selecionar
-from synditracker.discover.gdelt import GdeltDoc, ProvedorBusca
+from synditracker.discover.gdelt import ArtigoBusca, GdeltDoc, ProvedorBusca
 from synditracker.discover.lateral import (
     extrair_links_saida,
     vale_como_alvo,
     vale_como_link,
 )
 from synditracker.discover.mediacloud import MediaCloud
+from synditracker.discover.traducao import para_busca_simples
 from synditracker.discover.vertical import inferir_padrao_caminho, montar_url_arquivo
 from synditracker.extract.hashing import content_hash
 from synditracker.extract.ladder import extrair
@@ -47,6 +47,9 @@ from synditracker.ingest.store_raw import arquivar
 from synditracker.ingest.urlnorm import canonicalizar, dominio_de
 
 _BACKOFF_429_MINUTOS = 15
+MAX_CANDIDATOS_POR_CONSULTA = 75
+MAX_PAGINAS_POR_DOMINIO = 3
+TEMPO_MAXIMO_SEGUNDOS = 3600
 
 # Tetos de crescimento da fronteira por varredura. A modalidade lateral existe para
 # descobrir DOMÍNIO novo, não para copiar o grafo de links da web.
@@ -104,6 +107,8 @@ class ResultadoVarredura:
     novos: int = 0
     duplicados: int = 0
     erros: int = 0
+    fetches_sucesso: int = 0
+    status_busca_atual: str | None = None
     # Qual provedor de busca de fato respondeu, e quem saiu de cena por 429. Uma
     # varredura que rodou inteira no provedor de reserva PRECISA dizer isso — senão o
     # número de documentos parece normal e o fato de a fonte principal estar fora passa
@@ -119,6 +124,8 @@ class ResultadoVarredura:
     # como `concluida` mesmo assim — a fronteira registrou o que aprendeu até aqui, e
     # marcar como erro faria o painel reportar falha onde houve interrupção.
     cancelada: bool = False
+    pendentes_fetch: int = 0
+    retries_agendados: int = 0
 
 
 def executar(
@@ -166,20 +173,44 @@ def executar(
     )
     resultado = ResultadoVarredura(varredura_id=varredura_id)
 
+    if not dry_run:
+        budget.inicializar(
+            conn,
+            varredura_id,
+            {
+                "alvos": k_alvos,
+                "candidatos_por_consulta": MAX_CANDIDATOS_POR_CONSULTA,
+                "fetches": orcamento_fetches,
+                "paginas_por_dominio": MAX_PAGINAS_POR_DOMINIO,
+                "chamadas_llm": orcamento_llm,
+                "custo_usd": 0,
+                "tempo_segundos": TEMPO_MAXIMO_SEGUNDOS,
+            },
+            # Uma cascata já despachada pode descobrir que precisou de até dois
+            # fallbacks. Esta é a única ultrapassagem aceita e fica registrada.
+            tolerancias={"fetches": 2},
+        )
+
     try:
         alvos = selecionar(conn, k=k_alvos, agora_iso=agora.isoformat())
         resultado.alvos_processados = len(alvos)
 
         if not dry_run:
+            candidates.expirar_pendentes(conn, agora=datetime.now(UTC).isoformat())
             for indice, alvo in enumerate(alvos):
                 if cancel is not None and cancel.is_set():
                     resultado.cancelada = True
                     break
                 if resultado.fetches >= orcamento_fetches:
                     break
+                if not budget.reservar(conn, varredura_id, "alvos", 1):
+                    break
+                budget.consumir(conn, varredura_id, "alvos", 1)
                 iniciado = datetime.now(UTC)
+                resultado.status_busca_atual = None
                 antes = (
-                    resultado.fetches, resultado.candidatos, resultado.duplicados,
+                    resultado.fetches, resultado.fetches_sucesso,
+                    resultado.candidatos, resultado.duplicados,
                     resultado.erros, resultado.novos, resultado.passaram_tier0d,
                 )
                 progress(indice, len(alvos), _rotulo_do_alvo(alvo))
@@ -196,6 +227,7 @@ def executar(
                     varredura_id,
                     resultado,
                     orcamento_fetches=orcamento_fetches,
+                    cota_fetches=max(1, orcamento_fetches // max(1, len(alvos))),
                 )
                 registrar_resultado(
                     conn, alvo.id, sucessos=sucessos, agora_iso=datetime.now(UTC).isoformat()
@@ -205,6 +237,29 @@ def executar(
                     conn, varredura_id, alvo, provedor, iniciado, concluido, antes, resultado
                 )
                 progress(indice + 1, len(alvos), f"{resultado.novos} documento(s) novo(s)")
+
+            # Redistribui saldo não usado depois de todos os estratos terem recebido a
+            # primeira cota. O fim do orçamento mantém a fila, nunca vira rejeição.
+            for candidato in candidates.pendentes(
+                conn, agora=datetime.now(UTC).isoformat()
+            ):
+                if cancel is not None and cancel.is_set():
+                    resultado.cancelada = True
+                    break
+                if resultado.fetches >= orcamento_fetches:
+                    break
+                if _processar_candidato(
+                    conn, candidato, fetcher, tier0d, raw_base, varredura_id, resultado
+                ):
+                    pass
+
+            fila = conn.execute(
+                """SELECT estado, COUNT(*) AS n FROM candidato_descoberta
+                   WHERE estado IN ('aguardando_fetch','retry_agendado') GROUP BY estado"""
+            ).fetchall()
+            por_estado = {str(row["estado"]): int(row["n"]) for row in fila}
+            resultado.pendentes_fetch = por_estado.get("aguardando_fetch", 0)
+            resultado.retries_agendados = por_estado.get("retry_agendado", 0)
 
         if isinstance(provedor, ProvedorEmCascata):
             resultado.sucessos_por_provedor = dict(provedor.sucessos_por_provedor)
@@ -250,46 +305,59 @@ def _registrar_diagnostico_alvo(
     provedor: ProvedorBusca,
     iniciado: datetime,
     concluido: datetime,
-    antes: tuple[int, int, int, int, int, int],
+    antes: tuple[int, int, int, int, int, int, int],
     resultado: ResultadoVarredura,
 ) -> None:
     """Persiste uma observação do funil por consulta/alvo, sem texto de documentos."""
-    fetches, candidatos, duplicados, erros, novos, tier0 = antes
-    provider = provedor.nome
+    fetches, sucessos_fetch, candidatos, duplicados, erros, novos, tier0 = antes
+    provider = provedor.nome if alvo.modalidade == "consulta" else None
+    tentativas: tuple[tuple[str, str, bool], ...] = ()
     if isinstance(provedor, ProvedorEmCascata):
-        # A cascata expõe o contador de sucessos por provedor; o que cresceu nesta
-        # chamada identifica quem de fato respondeu, sem adivinhar pelo pedido.
-        provider = next(
-            (nome for nome, n in provedor.sucessos_por_provedor.items() if n > 0),
-            provedor.nome,
+        provider = provedor.ultimo_provedor_respondente
+        tentativas = tuple(
+            (tentativa.provedor, tentativa.status, tentativa.suspenso_apos)
+            for tentativa in provedor.ultimas_tentativas
         )
     total_urls = max(0, resultado.candidatos - candidatos)
     duplicadas = max(0, resultado.duplicados - duplicados)
     erros_novos = max(0, resultado.erros - erros)
-    repo.registrar_diagnostico_varredura(
+    _, pais = para_busca_simples(alvo.chave) if alvo.modalidade == "consulta" else ("", None)
+    status = "ok"
+    erro_tipo = None
+    if resultado.status_busca_atual == "429":
+        status = "limite_taxa"
+        erro_tipo = "limite_taxa"
+    elif resultado.status_busca_atual == "erro":
+        status = "erro_provedor"
+        erro_tipo = "provedor"
+    elif erros_novos:
+        status = "erro_fetch"
+        erro_tipo = "fetch"
+    diagnostico_id = repo.registrar_diagnostico_varredura(
         conn,
         varredura_id=varredura_id,
         alvo_id=alvo.id,
         provedor=provider,
         modalidade=alvo.modalidade,
         idioma=alvo.idioma,
+        pais=pais,
         consulta_normalizada=alvo.chave if alvo.modalidade == "consulta" else None,
         iniciado_em=iniciado.isoformat(),
         concluido_em=concluido.isoformat(),
-        status="erro" if erros_novos else "ok",
+        status=status,
         latencia_ms=int((concluido - iniciado).total_seconds() * 1000),
         resultados_retornados=total_urls,
         urls_unicas=max(0, total_urls - duplicadas),
         urls_duplicadas=duplicadas,
         tentativas_fetch=max(0, resultado.fetches - fetches),
-        fetches_sucesso=max(0, resultado.fetches - fetches - erros_novos),
+        fetches_sucesso=max(0, resultado.fetches_sucesso - sucessos_fetch),
         documentos_extraidos=max(0, resultado.novos - novos),
         aprovados_tier0=max(0, resultado.passaram_tier0d - tier0),
-        erro_tipo="fetch_ou_provedor" if erros_novos else None,
-        provedor_suspenso=(
-            isinstance(provedor, ProvedorEmCascata) and provider in provedor.suspensos
-        ),
+        erro_tipo=erro_tipo,
+        provedor_suspenso=any(suspenso for _, _, suspenso in tentativas),
     )
+    if tentativas:
+        repo.registrar_tentativas_provedor(conn, diagnostico_id, tentativas)
 
 
 def _processar_alvo(
@@ -303,29 +371,88 @@ def _processar_alvo(
     r: ResultadoVarredura,
     *,
     orcamento_fetches: int,
+    cota_fetches: int,
 ) -> int:
     if alvo.modalidade == "consulta":
-        candidatos = _candidatos_de_consulta(conn, alvo, provedor, r)
+        encontrados = _candidatos_de_consulta(
+            conn, alvo, provedor, r, varredura_id=varredura_id
+        )
     else:
-        candidatos = _candidatos_de_url(alvo, fetcher, r)
+        encontrados = _candidatos_de_url(
+            conn, alvo, fetcher, r, varredura_id=varredura_id
+        )
+
+    provedor_respondente = (
+        provedor.ultimo_provedor_respondente
+        if isinstance(provedor, ProvedorEmCascata)
+        else (provedor.nome if alvo.modalidade == "consulta" else None)
+    )
+    persistidos: list[candidates.Candidato] = []
+    for posicao, artigo in enumerate(encontrados, start=1):
+        candidato = candidates.registrar(
+            conn,
+            url=artigo.url,
+            varredura_id=varredura_id,
+            alvo_id=alvo.id,
+            provedor=provedor_respondente,
+            consulta_normalizada=alvo.chave if alvo.modalidade == "consulta" else None,
+            idioma=artigo.idioma or alvo.idioma,
+            regiao=alvo.regiao,
+            modalidade=alvo.modalidade,
+            prioridade=alvo.prioridade,
+            posicao=posicao,
+            titulo=artigo.titulo,
+            snippet=None,
+            agora=datetime.now(UTC).isoformat(),
+        )
+        if candidato is not None:
+            persistidos.append(candidato)
 
     sucessos = 0
-    for url in candidatos:
+    fetches_inicio = r.fetches
+    for candidato in persistidos:
         if r.fetches >= orcamento_fetches:
             break
-        if _processar_candidato(conn, url, fetcher, tier0d, raw_base, varredura_id, r):
+        if r.fetches - fetches_inicio >= cota_fetches:
+            break
+        if _processar_candidato(
+            conn, candidato, fetcher, tier0d, raw_base, varredura_id, r
+        ):
             sucessos += 1
     return sucessos
 
 
 def _candidatos_de_consulta(
-    conn: sqlite3.Connection, alvo: Alvo, provedor: ProvedorBusca, r: ResultadoVarredura
-) -> list[str]:
+    conn: sqlite3.Connection,
+    alvo: Alvo,
+    provedor: ProvedorBusca,
+    r: ResultadoVarredura,
+    *,
+    varredura_id: int,
+) -> list[ArtigoBusca]:
     # `idioma=None`: para alvo de consulta o `sourcelang:` já vem embutido em
     # `alvo.chave` (ver cli.py). Passá-lo aqui de novo duplicaria o filtro na query.
     # `alvo.idioma` continua gravado na fronteira como metadado de relatório.
-    busca = provedor.buscar(alvo.chave, idioma=None, maxrecords=75, timespan="7d")
-    r.fetches += 1
+    if not budget.reservar(conn, varredura_id, "fetches", 1):
+        return []
+    busca = provedor.buscar(
+        alvo.chave, idioma=None, maxrecords=MAX_CANDIDATOS_POR_CONSULTA, timespan="7d"
+    )
+    r.status_busca_atual = busca.status
+    n_tentativas = (
+        len(provedor.ultimas_tentativas) if isinstance(provedor, ProvedorEmCascata) else 1
+    )
+    r.fetches += n_tentativas
+    # Cascata pode gastar mais de uma tentativa. A tolerância é zero; tentativas além
+    # da primeira precisam de reserva própria e param de ser contabilizadas se o saldo
+    # acabou. Como o provedor é serial, o teto operacional continua em `r.fetches`.
+    if n_tentativas > 1:
+        for _ in range(n_tentativas - 1):
+            if budget.reservar(conn, varredura_id, "fetches", 1):
+                pass
+    reservado = budget.saldo(conn, varredura_id, "fetches").reservado
+    consumido = budget.saldo(conn, varredura_id, "fetches").consumido
+    budget.consumir(conn, varredura_id, "fetches", min(float(n_tentativas), reservado - consumido))
     if busca.status == "429":
         # NUNCA retry imediato (PRECOLETA.md §11) — marca backoff e penaliza o braço;
         # a varredura segue para outro alvo no loop de `executar()`.
@@ -334,27 +461,39 @@ def _candidatos_de_consulta(
     if busca.status != "ok":
         r.erros += 1
         return []
+    r.fetches_sucesso += 1
     r.candidatos += len(busca.artigos)
-    return [a.url for a in busca.artigos]
+    return list(busca.artigos[:MAX_CANDIDATOS_POR_CONSULTA])
 
 
-def _candidatos_de_url(alvo: Alvo, fetcher: Fetcher, r: ResultadoVarredura) -> list[str]:
+def _candidatos_de_url(
+    conn: sqlite3.Connection,
+    alvo: Alvo,
+    fetcher: Fetcher,
+    r: ResultadoVarredura,
+    *,
+    varredura_id: int,
+) -> list[ArtigoBusca]:
     # vertical/lateral/link_a_explorar: `alvo.chave` já é a URL concreta a buscar —
     # resolvida para URL antes de entrar na fronteira (frontier.registrar_alvo).
+    if not budget.reservar(conn, varredura_id, "fetches", 1):
+        return []
     resultado_fetch = fetcher.fetch(alvo.chave, etag=alvo.etag, last_modified=alvo.last_modified)
     r.fetches += 1
+    budget.consumir(conn, varredura_id, "fetches", 1)
     if resultado_fetch.status != "ok" or resultado_fetch.body is None:
         r.erros += 1
         return []
+    r.fetches_sucesso += 1
     r.candidatos += 1
 
     try:
         doc = lxml_html.fromstring(resultado_fetch.body)
     except Exception:  # noqa: BLE001 — HTML malformado: trata a própria URL como item
-        return [alvo.chave]
+        return [ArtigoBusca(alvo.chave, None, alvo.idioma, None, None)]
 
     if not parece_listagem(doc):
-        return [alvo.chave]
+        return [ArtigoBusca(alvo.chave, None, alvo.idioma, None, None)]
 
     vistos: set[str] = set()
     links: list[str] = []
@@ -366,44 +505,127 @@ def _candidatos_de_url(alvo: Alvo, fetcher: Fetcher, r: ResultadoVarredura) -> l
         if absoluto not in vistos:
             vistos.add(absoluto)
             links.append(absoluto)
-    return links
+    return [ArtigoBusca(url, None, alvo.idioma, None, None) for url in links]
 
 
 def _processar_candidato(
     conn: sqlite3.Connection,
-    url: str,
+    candidato: candidates.Candidato,
     fetcher: Fetcher,
     tier0d: CompiledGazetteer,
     raw_base: Path,
     varredura_id: int,
     r: ResultadoVarredura,
 ) -> bool:
+    agora_iso = datetime.now(UTC).isoformat()
+    reivindicado = candidates.reivindicar(
+        conn,
+        candidato.id,
+        worker=f"sweep:{varredura_id}",
+        agora=agora_iso,
+    )
+    if reivindicado is None:
+        return False
+    if not budget.reservar(conn, varredura_id, "fetches", 1):
+        conn.execute(
+            """UPDATE candidato_descoberta SET reivindicado_por = NULL,
+               reivindicado_ate = NULL WHERE id = ?""",
+            (candidato.id,),
+        )
+        return False
+    tentativa_id = candidates.iniciar_tentativa_fetch(
+        conn, candidato.id, varredura_id=varredura_id, agora=agora_iso
+    )
+    url = reivindicado.url_original
     dominio = dominio_de(url)
     if not dominio:
+        budget.liberar(conn, varredura_id, "fetches", 1)
         return False
     url_norm = canonicalizar(url)
     fonte_id = repo.upsert_fonte_descoberta(conn, dominio=dominio)
 
     if repo.documento_existe(conn, fonte_id=fonte_id, url_normalizada=url_norm):
         r.duplicados += 1
+        row = conn.execute(
+            "SELECT id FROM documento WHERE fonte_id = ? AND url_normalizada = ?",
+            (fonte_id, url_norm),
+        ).fetchone()
+        conn.execute(
+            """UPDATE candidato_descoberta SET estado = 'duplicado_vinculado',
+               documento_id = ?, reivindicado_por = NULL, reivindicado_ate = NULL,
+               atualizado_em = ? WHERE id = ?""",
+            (row["id"] if row else None, agora_iso, candidato.id),
+        )
+        candidates.concluir_tentativa(
+            conn, tentativa_id, status="cancelada", agora=agora_iso, motivo="url_duplicada"
+        )
+        budget.liberar(conn, varredura_id, "fetches", 1)
         return False
 
+    iniciado = datetime.now(UTC)
     resultado_fetch = fetcher.fetch(url)
     r.fetches += 1
+    budget.consumir(conn, varredura_id, "fetches", 1)
+    concluido = datetime.now(UTC)
     if resultado_fetch.status != "ok" or resultado_fetch.body is None:
         r.erros += 1
+        estado = candidates.agendar_retry_ou_rejeitar(
+            conn,
+            candidato.id,
+            agora=concluido.isoformat(),
+            motivo=f"fetch:{resultado_fetch.status}",
+        )
+        if estado == "retry_agendado":
+            r.retries_agendados += 1
+        candidates.concluir_tentativa(
+            conn,
+            tentativa_id,
+            status="erro_recuperavel" if estado == "retry_agendado" else "erro_final",
+            agora=concluido.isoformat(),
+            motivo=f"fetch:{resultado_fetch.status}",
+            duracao_ms=int((concluido - iniciado).total_seconds() * 1000),
+        )
         return False
+    r.fetches_sucesso += 1
 
     corpo = resultado_fetch.body
     hash_ = content_hash(corpo)
     if repo.documento_existe(conn, fonte_id=fonte_id, content_hash=hash_):
         r.duplicados += 1
+        row = conn.execute(
+            "SELECT id FROM documento WHERE fonte_id = ? AND content_hash = ?",
+            (fonte_id, hash_),
+        ).fetchone()
+        conn.execute(
+            """UPDATE candidato_descoberta SET estado = 'duplicado_vinculado',
+               documento_id = ?, insumo_hash = ?, reivindicado_por = NULL,
+               reivindicado_ate = NULL, atualizado_em = ? WHERE id = ?""",
+            (row["id"] if row else None, hash_, concluido.isoformat(), candidato.id),
+        )
+        candidates.concluir_tentativa(
+            conn, tentativa_id, status="cancelada", agora=concluido.isoformat(),
+            motivo="conteudo_duplicado",
+        )
         return False
 
     extraido = extrair(corpo, url, e_listagem=False)
     passa = tier0d.passa(extraido.texto, extraido.titulo)
     if not passa.passou:
-        return False  # Tier 0-D reprovou — custo zero, não persiste (não é "erro")
+        candidates.registrar_rejeicao(
+            conn,
+            candidato.id,
+            estado="rejeitado_tier0",
+            motivo="tier0_sem_termo",
+            titulo=extraido.titulo,
+            texto=extraido.texto,
+            insumo_hash=hash_,
+            agora=concluido.isoformat(),
+        )
+        candidates.concluir_tentativa(
+            conn, tentativa_id, status="rejeitado", agora=concluido.isoformat(),
+            motivo="tier0_sem_termo",
+        )
+        return False
 
     r.passaram_tier0d += 1
     idioma = detectar(extraido.texto or extraido.titulo or "").idioma or "und"
@@ -411,7 +633,7 @@ def _processar_candidato(
 
     agora = datetime.now(UTC)
     caminho_bruto = arquivar(raw_base, dominio, hash_, agora, corpo)
-    repo.inserir_documento(
+    documento_id = repo.inserir_documento(
         conn,
         fonte_id=fonte_id,
         url_canonica=url,
@@ -426,6 +648,13 @@ def _processar_candidato(
         varredura_id=varredura_id,
         via_extracao=extraido.via if extraido.via != "nenhum" else None,
         html_bruto_path=str(caminho_bruto),
+    )
+    candidates.registrar_extracao(
+        conn, candidato.id, documento_id=documento_id, idioma=idioma, agora=agora.isoformat()
+    )
+    candidates.concluir_tentativa(
+        conn, tentativa_id, status="ok", agora=agora.isoformat(),
+        duracao_ms=int((concluido - iniciado).total_seconds() * 1000),
     )
     r.novos += 1
 

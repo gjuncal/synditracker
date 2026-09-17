@@ -78,6 +78,7 @@ class Codebook(BaseModel):
 
     versao: str
     granularidade_decidida: bool = False
+    regras_desambiguacao: list[str] = []
     camada_a: list[ItemCamadaA]
     camada_b: CamadaB
     camada_c: CamadaC
@@ -133,3 +134,25 @@ def load_codebook(path: Path) -> Codebook:
         return Codebook.model_validate(raw)
     except ValidationError as exc:
         raise CodebookError(f"codebook.yaml inválido ({path}):\n{exc}") from exc
+
+
+def categorias_para_prompt(codebook: Codebook) -> list[dict[str, object]]:
+    """Representação única da Camada A usada por Sorter e Tier 2."""
+    return [
+        {
+            "id": item.id,
+            "rotulo_pt": item.rotulo_pt,
+            "definicao": item.definicao,
+            "exemplos_positivos": list(item.exemplos_positivos),
+            "exemplos_negativos": list(item.exemplos_negativos),
+        }
+        for item in codebook.camada_a
+    ]
+
+
+def contexto_camada_a_para_prompt(codebook: Codebook) -> dict[str, object]:
+    """Parte estável do instrumento de Camada A, incluída também no hash do prompt."""
+    return {
+        "categorias": categorias_para_prompt(codebook),
+        "regras_desambiguacao": list(codebook.regras_desambiguacao),
+    }

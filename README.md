@@ -174,8 +174,9 @@ flowchart TD
     REV --> PAINEL["Analytics dashboard<br/>human/machine provenance + error measured across every aggregate"]
 ```
 
-All LLM calls (Tiers 1, 2, B, C) run on `deepseek-v4-flash` — no Anthropic provider
-is used in this project (runtime cost considered too high for the pipeline's volume).
+All LLM calls (Tiers 1, 2, B, C) run on `deepseek-v4-flash` through OpenRouter — no
+Anthropic provider is used in this project (runtime cost considered too high for the
+pipeline's volume).
 
 ### The tiers, in detail
 
@@ -280,7 +281,8 @@ raw HTML now, so `reextract` has something to reprocess for feed-sourced documen
 
 ## Current status
 
-**M1–M7, M2.5–M2.7, and M9.1 implemented** (foundation, Tier 1/2/3 ingestion, Tier 0 +
+**M0–M5 infrastructure, M6 hardening, and categorization instrument 0.1.1 implemented**
+(foundation, Tier 1/2/3 ingestion, Tier 0 +
 Tier 0-D filter, LLM cascade (triage, extraction, Layers B/C), entity resolution +
 clustering, campaign linkage with a polymorphic target (company/sector/state), global
 discovery sweep, review UI + reliability, analytics dashboard). On top of that, a
@@ -288,8 +290,8 @@ terminal-free UI layer: launcher (`SyndiTracker.bat`/`.command`), first-run assi
 job engine with live progress and cancellation, Home dashboard, monthly budget, and
 advanced mode — see "Installation" and "How to use" above. **Automatic collection** (the
 "Coleta automática" switch in Settings and `synditracker auto`) runs the routine chain
-unattended, gated by each source's `cadencia_h` and by the monthly cap. **693 tests,
-`ruff`/`mypy --strict` clean.** Deliberately still out of scope: M2.8 (recurrence memory
+unattended, gated by each source's `cadencia_h` and by the monthly cap. **854 tests,
+`ruff` and `mypy` clean in the release verification.** Deliberately still out of scope: M2.8 (recurrence memory
 — bandit, source reputation — gated until ~4 real `sweep` runs exist), M8
 (export/packaging), M9.2/M9.3 (PRA screens and dashboard sector coverage), and a web
 editor for the gazetteer vocabulary (risk of corrupting hand-commented YAML — sources
@@ -337,9 +339,17 @@ Earlier findings (M2/M3/M5/M6), still valid and not superseded by this work:
   campaign" — a thematically unrelated event within the window can suppress detection
   of a coordinating body. See `campaign/link.py`.
 
-**Phase 0** (final PRA codebook + 30 hand-coded events) is nearly closed —
-`codebook.yaml` v0.1.0 and `gold/eventos/*.json` (30 events) exist, but were compiled
-by AI via web search, still without a line-by-line human review. See `gold/README.md`.
+**Phase 0** remains under human evaluation. `codebook.yaml` v0.1.1 keeps the 0.1.0
+labels while adding shared examples and boundary rules; `gold/eventos/*.json` contains
+30 AI-compiled cases that still need line-by-line human review. The ongoing first batch
+must remain the baseline and must not be silently relabelled mid-evaluation. See
+`gold/README.md` and `RELEASE_0.1.1.md`.
+
+The implementation record for this version is in
+[`RELEASE_0.1.1.md`](RELEASE_0.1.1.md). It maps the delivered changes
+to [`APPLICATION_IMPROVEMENT_PLAN.md`](APPLICATION_IMPROVEMENT_PLAN.md),
+[`CATEGORIZATION_LITERATURE_ANALYSIS.md`](CATEGORIZATION_LITERATURE_ANALYSIS.md), and the
+C0/M4/M5/M6 reports, while keeping empirical validation separate from software delivery.
 
 ## Installation
 
@@ -351,8 +361,8 @@ on this computer, with its own database in `data/` (never versioned).
 **Prerequisites:** [Python 3.12 or newer](https://www.python.org/downloads/) installed
 — on the Windows installer, check **"Add python.exe to PATH"**, otherwise the launcher
 won't find Python. Internet connection (only the first time, to install dependencies).
-An account at [platform.deepseek.com](https://platform.deepseek.com) to generate the
-reading-service key — the assistant asks for this in the second step, not before.
+An account at [OpenRouter](https://openrouter.ai/) to generate the reading-service key —
+the assistant asks for this in the second step, not before.
 
 1. Download or clone this entire repository (the green "Code" button on GitHub, or
    `git clone`).
@@ -376,7 +386,9 @@ reading-service key — the assistant asks for this in the second step, not befo
 To update after a `git pull` that changes dependencies (`pyproject.toml`), delete the
 `.venv/` folder and run the launcher again — it reinstalls from scratch. The launcher
 only reinstalls on its own when `.venv/` doesn't exist; it doesn't do incremental
-upgrades.
+upgrades. When an update adds a database migration, run
+`.\.venv\Scripts\synditracker.exe init` once before reopening the launcher; `init`
+creates and validates a SQLite backup first.
 
 ### Terminal / development
 
@@ -386,7 +398,7 @@ Requires Python ≥ 3.12.
 python -m venv .venv
 .venv/Scripts/activate   # Windows; on POSIX: source .venv/bin/activate
 pip install -e ".[dev]"
-cp .env.example .env      # fill in SYNDITRACKER_DEEPSEEK_API_KEY (the only key this project uses)
+cp .env.example .env      # fill in SYNDITRACKER_OPENROUTER_API_KEY
 synditracker init         # creates the database, applies migrations, loads sources + gazetteer
 synditracker doctor       # diagnostics: database, config, API keys
 ```

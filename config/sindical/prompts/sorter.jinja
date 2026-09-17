@@ -13,6 +13,16 @@ Regras obrigatórias:
 - "repertorio" deve ser exatamente um destes códigos, com a definição de cada um:
 {% for c in categorias %}
   - {{ c.id }}: {{ c.rotulo_pt }} — {{ c.definicao }}
+{% if c.exemplos_positivos %}
+    Evidência compatível: {% for e in c.exemplos_positivos %}{{ e }}{% if not loop.last %} | {% endif %}{% endfor %}
+{% endif %}
+{% if c.exemplos_negativos %}
+    Não confundir com: {% for e in c.exemplos_negativos %}{{ e }}{% if not loop.last %} | {% endif %}{% endfor %}
+{% endif %}
+{% endfor %}
+- Aplique também estas regras de fronteira do codebook:
+{% for regra in regras_desambiguacao %}
+  - {{ regra }}
 {% endfor %}
 - Se NENHUMA categoria acima descrever bem o texto, use "outro" e preencha
   "descricao_do_tipo" com uma frase curta descrevendo o tipo de ação observado — isso
@@ -29,7 +39,9 @@ Regras obrigatórias:
   Cada ator leva "nivel": internacional (GUF/confederação global, ex.: UNI Global
   Union, ITF, ITUC), regional (ex.: UNI Americas), nacional (central/confederação de um
   país) ou local (sindicato/rede de base específica). Na dúvida entre dois níveis,
-  escolha o mais amplo.
+  escolha o mais amplo. Cada ator também leva "tipo": sindicato,
+  federacao_confederacao, central_sindical, rede_alianca, ong_movimento,
+  organizacao_apoio ou outro. Preserve a natureza institucional expressa no texto.
 - "paises": códigos ISO 3166-1 alpha-2, só dos países onde o EVENTO aconteceu (não onde
   a organização tem sede, se for diferente).
 - "e_transnacional_aparente": é um SINAL de priorização para revisão humana, NUNCA uma

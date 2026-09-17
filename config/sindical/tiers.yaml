@@ -147,9 +147,9 @@ tiers:
   5:
     # Camada C (capacidades — articulação, intermediação, enquadramento, aprendizado/
     # flexibilidade) — proposta por LLM, nível de CAMPANHA (DESIGN.md §6: "só faz
-    # sentido no nível de Campanha"). Insumo é a evidência agregada de
-    # campaign/link.py (evidencia_coordenacao) + o resumo de cada evento do grupo, não
-    # o texto de um documento isolado.
+    # sentido no nível de Campanha"). O classificador recebe passagens identificadas
+    # dos documentos-fonte dos eventos; a heurística de coordenação é contexto auxiliar,
+    # nunca evidência suficiente por si só.
     tarefa: codificacao_pra_camada_c
     provider: openrouter
     model: deepseek/deepseek-v4-flash-0731

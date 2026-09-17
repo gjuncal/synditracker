@@ -86,8 +86,8 @@ class TestRepertorioPorOrigem:
         _codificar(migrated_conn, b, "greve_total", por_humano=False)
 
         (linha,) = metrics.repertorio_por_origem(migrated_conn)
-        assert (linha.repertorio, linha.humano, linha.maquina, linha.total) == (
-            "greve_total", 1, 1, 2
+        assert (linha.repertorio, linha.humano, linha.maquina, linha.legado, linha.total) == (
+            "greve_total", 1, 1, 0, 2
         )
 
     def test_humano_ganha_de_maquina_no_mesmo_evento(
@@ -109,7 +109,7 @@ class TestRepertorioPorOrigem:
         aviso — e um gráfico que some com dado silenciosamente é pior que nenhum."""
         _evento(migrated_conn, "paralisacao")
         (linha,) = metrics.repertorio_por_origem(migrated_conn)
-        assert (linha.repertorio, linha.maquina) == ("paralisacao", 1)
+        assert (linha.repertorio, linha.maquina, linha.legado) == ("paralisacao", 0, 1)
 
     def test_ordenado_do_maior_para_o_menor(self, migrated_conn: sqlite3.Connection) -> None:
         for _ in range(3):

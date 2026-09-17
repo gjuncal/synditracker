@@ -16,26 +16,10 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, create_model, model_validator
 
-from synditracker.models import Nivel
-
-TipoRepertorio = Literal[
-    "greve_total",
-    "greve_parcial",
-    "paralisacao",
-    "boicote",
-    "campanha_denuncia",
-    "acordo_marco_global",
-    "criacao_de_rede",
-    "reuniao_de_rede",
-    "queixa_ocde_pcn",
-    "queixa_oit",
-    "acao_lei_diligencia_devida",
-    "coalizao_com_ong",
-    "solidariedade_transfronteirica",
-    "outro",
-]
+from synditracker.coding.codebook import Codebook
+from synditracker.models import Nivel, TipoOrganizacao
 
 
 class ConexaoTeste(BaseModel):
@@ -76,9 +60,7 @@ class SpanEvidencia(BaseModel):
     inicio: int | None = Field(
         default=None, ge=0, description="NÃO PREENCHER — calculado no código."
     )
-    fim: int | None = Field(
-        default=None, ge=0, description="NÃO PREENCHER — calculado no código."
-    )
+    fim: int | None = Field(default=None, ge=0, description="NÃO PREENCHER — calculado no código.")
 
 
 class AtorExtraido(BaseModel):
@@ -88,6 +70,12 @@ class AtorExtraido(BaseModel):
     nivel: Nivel = Field(
         description="internacional (GUF/ITUC), regional (ex.: UNI Americas), "
         "nacional (central/confederação) ou local (sindicato/rede de base)."
+    )
+    tipo: TipoOrganizacao = Field(
+        default="sindicato",
+        description=(
+            "Tipo institucional do ator; não confundir rede, ONG ou federação com sindicato."
+        ),
     )
 
 
@@ -102,7 +90,11 @@ class ExtracaoEvento(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    tipo_repertorio: TipoRepertorio
+    tipo_repertorio: str
+    descricao_do_tipo: str | None = Field(
+        default=None,
+        description="Obrigatória quando tipo_repertorio='outro'; descreve a ação observada.",
+    )
     data_evento: str | None = Field(
         default=None, description="Data do evento em ISO-8601, se identificável no texto."
     )
@@ -118,3 +110,20 @@ class ExtracaoEvento(BaseModel):
     resumo: str = Field(description="Resumo objetivo do evento em 1-2 frases, sem opinião.")
     spans_evidencia: list[SpanEvidencia] = Field(default_factory=list)
     confianca: float = Field(ge=0.0, le=1.0)
+
+    @model_validator(mode="after")
+    def _outro_exige_descricao(self) -> ExtracaoEvento:
+        if self.tipo_repertorio == "outro" and not (self.descricao_do_tipo or "").strip():
+            raise ValueError("tipo_repertorio='outro' exige descricao_do_tipo")
+        return self
+
+
+def construir_schema_extracao(codebook: Codebook) -> type[ExtracaoEvento]:
+    """Restringe o Tier 2 aos ids carregados do mesmo codebook usado pelo Sorter."""
+    ids = tuple(item.id for item in codebook.camada_a)
+    TipoRepertorio = Literal[ids]  # type: ignore[valid-type]
+    return create_model(
+        "ExtracaoEventoComCodebook",
+        __base__=ExtracaoEvento,
+        tipo_repertorio=(TipoRepertorio, ...),
+    )

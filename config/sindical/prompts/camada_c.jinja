@@ -1,8 +1,8 @@
 Você avalia CAPACIDADES de coordenação de uma campanha sindical transnacional (Power
 Resources Approach, nível de Campanha — DESIGN.md §6). Diferente da Camada B (recursos
 de um ator isolado num evento), aqui a unidade é a CAMPANHA inteira: vários eventos, em
-vários países, visando o mesmo alvo. Avalie CADA UMA das capacidades abaixo, mesmo
-quando a resposta for "ausente" — omitir uma capacidade da resposta é erro, não economia.
+vários países, visando o mesmo alvo. Avalie CADA UMA das capacidades abaixo; omitir uma
+capacidade da resposta é erro, não economia.
 
 Responda apenas com a chamada de função fornecida. Não invente informação que não
 esteja na evidência abaixo.
@@ -12,21 +12,20 @@ As capacidades (peso analítico entre parênteses):
 - {{ c.id }} ({{ c.rotulo_pt }}, peso {{ c.peso_analitico }}): {{ c.definicao }}
 {% endfor %}
 
-Onde mora o peso analítico deste projeto: articulação e intermediação são o núcleo do
-argumento transnacional. Se a evidência de coordenação abaixo é forte (mesmo ator
-presente em todos os eventos, mesma janela temporal, mesmo alvo), articulação tende a
-estar presente. Se os eventos mostram assimetria Norte/Sul na forma de ação (ex.:
-greve formal em país com convenção coletiva reconhecida, protesto público em país sem
-trabalhadores formalmente organizados) e a evidência sugere um esforço deliberado de
-reconciliar essas diferenças — não apenas coexistência —, intermediação está presente.
+Articulação e intermediação são o núcleo analítico do projeto, mas isso não reduz o
+padrão de prova: alvo comum, proximidade temporal ou o mesmo ator são sinais auxiliares,
+não demonstram capacidade por si sós. A conclusão precisa aparecer nos textos-fonte.
 
 Regras obrigatórias:
-- Avalie as capacidades listadas acima uma a uma, cada uma com "presente": true ou
-  false — nunca omita nenhuma da resposta.
-- "justificativa": 1 frase citando o que na evidência abaixo sustenta presente/ausente.
-- Se a evidência de coordenação abaixo sinaliza "possível coincidência temporal" (sem
-  ator comum entre os eventos do grupo), isso pesa FORTEMENTE contra articulação —
-  coincidência temporal não é coordenação.
+- Para cada capacidade use exatamente um "estado": "presente",
+  "ausente_com_evidencia", "nao_avaliavel" ou "evidencia_contraditoria". Ausência de
+  menção nunca prova ausência: nesse caso use "nao_avaliavel".
+- Para todo estado diferente de "nao_avaliavel", inclua ao menos um item em
+  "spans_evidencia", com o documento_id correto e um trecho LITERAL copiado do texto.
+  Não calcule offsets; o código localiza o trecho depois.
+- "justificativa": 1 frase explicando a relação entre os trechos e o estado.
+- Trate a evidência calculada por campaign/link.py somente como contexto para localizar
+  passagens relevantes, nunca como substituto do texto-fonte.
 - NUNCA inclua nome de pessoa física na justificativa (LGPD art. 5º II / GDPR art. 9º).
 - "confianca": sua confiança de 0.0 a 1.0 na avaliação como um todo.
 
@@ -36,6 +35,11 @@ Regras obrigatórias:
 ---
 Alvo da campanha: {{ alvo }}
 Países envolvidos: {{ paises | join(", ") }}
-Evidência de coordenação (campaign/link.py): {{ evidencia_coordenacao }}
-Eventos do grupo:
-{{ eventos_resumo }}
+Sinal auxiliar de coordenação (campaign/link.py): {{ evidencia_coordenacao }}
+Textos-fonte do grupo:
+{% for e in evidencias %}
+[documento_id={{ e.documento_id }}; evento_id={{ e.evento_id }}; fonte={{ e.fonte_slug }}; título={{ e.titulo or "(sem título)" }}]
+{{ e.texto }}
+{% else %}
+(nenhum texto-fonte disponível; use nao_avaliavel)
+{% endfor %}

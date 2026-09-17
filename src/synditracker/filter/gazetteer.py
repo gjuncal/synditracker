@@ -7,7 +7,7 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
-from synditracker.models import Nivel
+from synditracker.models import Nivel, TipoOrganizacao
 
 
 class GazetteerError(Exception):
@@ -30,6 +30,7 @@ class AtorSindical(TermoComAliases):
     resolve/entities.py (M5) para semear entidades canônicas a partir do gazetteer."""
 
     nivel: Nivel
+    tipo: TipoOrganizacao = "sindicato"
 
 
 class GazetteerConfig(BaseModel):

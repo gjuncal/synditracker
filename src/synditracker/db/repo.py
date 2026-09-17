@@ -49,9 +49,9 @@ def upsert_fonte(
     conn.execute(
         """
         INSERT INTO fonte (slug, url, publisher, idioma, tier, nivel, pais, cadencia_h, ativa,
-                            plano)
+                            plano, estado_descoberta)
         VALUES (:slug, :url, :publisher, :idioma, :tier, :nivel, :pais, :cadencia_h, :ativa,
-                COALESCE(:plano, '{}'))
+                COALESCE(:plano, '{}'), :estado_descoberta)
         ON CONFLICT(slug) DO UPDATE SET
           url = excluded.url,
           publisher = excluded.publisher,
@@ -61,6 +61,10 @@ def upsert_fonte(
           pais = excluded.pais,
           cadencia_h = excluded.cadencia_h,
           ativa = excluded.ativa,
+          estado_descoberta = CASE
+            WHEN fonte.estado_descoberta IN ('candidata','em_teste','aprovada')
+              THEN excluded.estado_descoberta
+            ELSE fonte.estado_descoberta END,
           plano = excluded.plano
         """,
         {
@@ -74,6 +78,7 @@ def upsert_fonte(
             "cadencia_h": cadencia_h,
             "ativa": int(ativa),
             "plano": plano,
+            "estado_descoberta": "ativa" if ativa else "candidata",
         },
     )
 
@@ -299,8 +304,10 @@ def upsert_fonte_descoberta(conn: sqlite3.Connection, *, dominio: str) -> int:
     slug = f"descoberta:{dominio}"
     conn.execute(
         """
-        INSERT INTO fonte (slug, url, publisher, idioma, tier, cadencia_h, ativa)
-        VALUES (:slug, :url, :publisher, 'und', 4, 168, 0)
+        INSERT INTO fonte
+          (slug, url, publisher, idioma, tier, cadencia_h, ativa, estado_descoberta,
+           descoberta_via)
+        VALUES (:slug, :url, :publisher, 'und', 4, 168, 0, 'candidata', 'sweep')
         ON CONFLICT(slug) DO NOTHING
         """,
         {"slug": slug, "url": f"https://{dominio}/", "publisher": dominio},
@@ -405,6 +412,7 @@ def registrar_diagnostico_varredura(
     provedor: str | None,
     modalidade: str,
     idioma: str | None,
+    pais: str | None,
     consulta_normalizada: str | None,
     iniciado_em: str,
     concluido_em: str,
@@ -420,18 +428,36 @@ def registrar_diagnostico_varredura(
     erro_tipo: str | None = None,
     retry: int = 0,
     provedor_suspenso: bool = False,
-) -> None:
-    conn.execute(
+) -> int:
+    cursor = conn.execute(
         """INSERT INTO diagnostico_varredura
-           (varredura_id, alvo_id, provedor, modalidade, idioma, consulta_normalizada,
+           (varredura_id, alvo_id, provedor, modalidade, idioma, pais, consulta_normalizada,
             iniciado_em, concluido_em, status, latencia_ms, resultados_retornados,
             urls_unicas, urls_duplicadas, tentativas_fetch, fetches_sucesso,
             documentos_extraidos, aprovados_tier0, erro_tipo, retry, provedor_suspenso)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-        (varredura_id, alvo_id, provedor, modalidade, idioma, consulta_normalizada,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (varredura_id, alvo_id, provedor, modalidade, idioma, pais, consulta_normalizada,
          iniciado_em, concluido_em, status, latencia_ms, resultados_retornados,
          urls_unicas, urls_duplicadas, tentativas_fetch, fetches_sucesso,
          documentos_extraidos, aprovados_tier0, erro_tipo, retry, int(provedor_suspenso)),
+    )
+    assert cursor.lastrowid is not None
+    return int(cursor.lastrowid)
+
+
+def registrar_tentativas_provedor(
+    conn: sqlite3.Connection,
+    diagnostico_id: int,
+    tentativas: tuple[tuple[str, str, bool], ...],
+) -> None:
+    conn.executemany(
+        """INSERT INTO diagnostico_tentativa_provedor
+           (diagnostico_id, ordem, provedor, status, suspenso_apos)
+           VALUES (?, ?, ?, ?, ?)""",
+        (
+            (diagnostico_id, ordem, provedor, status, int(suspenso))
+            for ordem, (provedor, status, suspenso) in enumerate(tentativas, start=1)
+        ),
     )
 
 
@@ -444,7 +470,9 @@ class MetricasVarredura:
     rejeicoes: int
     chamadas_llm: int
     tokens_economizados: int
+    tokens_cache_lidos: int
     novos_para_revisao: int
+    aguardando_revisao: int
     custo_usd: float
     duracao_ms: int
     estado: str
@@ -467,18 +495,22 @@ def finalizar_metricas_varredura(
                 AND tier0_passou = 0) AS rejeicoes,
              (SELECT COUNT(DISTINCT d.evento_id) FROM documento d WHERE d.varredura_id = v.id
                 AND d.evento_id IS NOT NULL) AS eventos,
+             (SELECT COUNT(*) FROM evento e
+                WHERE e.varredura_origem_id = v.id) AS eventos_criados,
              (SELECT COUNT(DISTINCT ce.campanha_id) FROM documento d
                 JOIN campanha_evento ce ON ce.evento_id = d.evento_id
-                WHERE d.varredura_id = v.id) AS campanhas,
+                WHERE d.varredura_id = v.id) AS campanhas_relacionadas,
+             (SELECT COUNT(*) FROM campanha c
+                WHERE c.varredura_origem_id = v.id) AS campanhas_criadas,
              (SELECT COUNT(*) FROM llm_call l JOIN documento d ON d.id = l.documento_id
                 WHERE d.varredura_id = v.id) AS chamadas,
              (SELECT COALESCE(SUM(l.tokens_cache_read), 0) FROM llm_call l
                 JOIN documento d ON d.id = l.documento_id WHERE d.varredura_id = v.id) AS cache,
+             v.tokens_economizados AS economizados,
              (SELECT COALESCE(SUM(l.custo_usd), 0) FROM llm_call l JOIN documento d
                 ON d.id = l.documento_id WHERE d.varredura_id = v.id) AS custo,
-             (SELECT COUNT(DISTINCT d.evento_id) FROM documento d
-                JOIN evento e ON e.id = d.evento_id
-                WHERE d.varredura_id = v.id AND e.status_verificacao = 'proposto') AS revisao,
+             (SELECT COUNT(*) FROM evento e WHERE e.varredura_origem_id = v.id
+                AND e.status_verificacao = 'proposto') AS revisao,
              (SELECT COUNT(*) FROM documento
                 WHERE varredura_id = v.id AND tier1_relevante IS NULL) AS pendentes,
              v.iniciada_em, v.estado_execucao, v.ultimo_estagio,
@@ -502,26 +534,33 @@ def finalizar_metricas_varredura(
         if row["estado_execucao"] == "interrompida"
         else ("finalizado" if final else "aguardando_classificacao")
     )
+    revisao_atual = int(row["revisao"])
+    revisao_produzida = int(row["eventos_criados"])
     conn.execute(
-        """UPDATE varredura SET chamadas_llm = ?, tokens_economizados = ?,
-           novos_para_revisao = ?, documentos_extraidos = ?, documentos_classificados = ?,
-           eventos_criados = ?, campanhas_criadas = ?, rejeicoes = ?, custo_usd = ?,
+        """UPDATE varredura SET chamadas_llm = ?, tokens_cache_lidos = ?,
+           novos_para_revisao = ?, aguardando_revisao = ?,
+           documentos_extraidos = ?, documentos_classificados = ?,
+           eventos_criados = ?, campanhas_criadas = ?, campanhas_relacionadas = ?,
+           rejeicoes = ?, custo_usd = ?,
            duracao_ms = ?, estado_metricas = ?, metricas_finalizadas_em = ?,
            ultimo_estagio = ?, heartbeat_em = ?
            WHERE id = ?""",
-        (row["chamadas"], row["cache"], row["revisao"], row["documentos"],
-         row["classificados"], row["eventos"], row["campanhas"], row["rejeicoes"],
+        (row["chamadas"], row["cache"], revisao_produzida, revisao_atual, row["documentos"],
+         row["classificados"], row["eventos_criados"], row["campanhas_criadas"],
+         row["campanhas_relacionadas"], row["rejeicoes"],
          row["custo"], duracao_ms, estado, finalizada_em, ultimo_estagio, agora, varredura_id),
     )
     return MetricasVarredura(
         documentos=int(row["documentos"]),
         classificados=int(row["classificados"]),
         eventos=int(row["eventos"]),
-        campanhas=int(row["campanhas"]),
+        campanhas=int(row["campanhas_relacionadas"]),
         rejeicoes=int(row["rejeicoes"]),
         chamadas_llm=int(row["chamadas"]),
-        tokens_economizados=int(row["cache"]),
-        novos_para_revisao=int(row["revisao"]),
+        tokens_economizados=int(row["economizados"]),
+        tokens_cache_lidos=int(row["cache"]),
+        novos_para_revisao=revisao_produzida,
+        aguardando_revisao=revisao_atual,
         custo_usd=float(row["custo"]),
         duracao_ms=duracao_ms,
         estado=estado,
@@ -688,6 +727,7 @@ class DocumentoDB:
     texto: str | None
     idioma: str
     data_pub: str | None = None
+    varredura_id: int | None = None
 
 
 def _documentos_com_filtro(
@@ -698,7 +738,8 @@ def _documentos_com_filtro(
     parametros: tuple[object, ...] = (),
 ) -> list[DocumentoDB]:
     sql = (
-        "SELECT d.id, f.slug AS fonte_slug, d.titulo, d.texto, d.idioma, d.data_pub "
+        "SELECT d.id, f.slug AS fonte_slug, d.titulo, d.texto, d.idioma, d.data_pub, "
+        "d.varredura_id "
         "FROM documento d JOIN fonte f ON f.id = d.fonte_id "
         f"WHERE {condicao} ORDER BY d.id"  # noqa: S608 — condicao é constante interna, não input
     )
@@ -715,6 +756,7 @@ def _documentos_com_filtro(
             texto=row["texto"],
             idioma=row["idioma"],
             data_pub=row["data_pub"],
+            varredura_id=row["varredura_id"],
         )
         for row in rows
     ]
@@ -800,6 +842,75 @@ def marcar_sort(
     )
 
 
+def reivindicar_documento_sort(
+    conn: sqlite3.Connection,
+    documento_id: int,
+    *,
+    run_id: int,
+    agora: str,
+    ttl_segundos: int,
+) -> bool:
+    """Reserva uma unidade sem manter transação aberta durante a chamada à LLM."""
+    cursor = conn.execute(
+        """UPDATE documento
+           SET sort_reivindicado_por_run_id = ?, sort_reivindicado_em = ?
+           WHERE id = ? AND varredura_id IS NOT NULL AND tier1_relevante IS NULL
+             AND (
+               sort_reivindicado_por_run_id IS NULL
+               OR NOT EXISTS (
+                 SELECT 1 FROM run r
+                 WHERE r.id = documento.sort_reivindicado_por_run_id
+                   AND r.status = 'rodando'
+                   AND r.heartbeat_em IS NOT NULL
+                   AND julianday(r.heartbeat_em) IS NOT NULL
+                   AND julianday(?) - julianday(r.heartbeat_em) <= ? / 86400.0
+               )
+             )""",
+        (run_id, agora, documento_id, agora, ttl_segundos),
+    )
+    return cursor.rowcount == 1
+
+
+def liberar_reivindicacao_sort(
+    conn: sqlite3.Connection, documento_id: int, *, run_id: int
+) -> None:
+    conn.execute(
+        """UPDATE documento
+           SET sort_reivindicado_por_run_id = NULL, sort_reivindicado_em = NULL
+           WHERE id = ? AND sort_reivindicado_por_run_id = ? AND tier1_relevante IS NULL""",
+        (documento_id, run_id),
+    )
+
+
+def liberar_reivindicacoes_sort_run(conn: sqlite3.Connection, *, run_id: int) -> None:
+    conn.execute(
+        """UPDATE documento
+           SET sort_reivindicado_por_run_id = NULL, sort_reivindicado_em = NULL
+           WHERE sort_reivindicado_por_run_id = ? AND tier1_relevante IS NULL""",
+        (run_id,),
+    )
+
+
+def marcar_sort_reivindicado(
+    conn: sqlite3.Connection,
+    documento_id: int,
+    *,
+    run_id: int,
+    e_acao_sindical: bool,
+    confianca: float,
+) -> bool:
+    """Marca a unidade somente se esta execução ainda possui a reivindicação."""
+    cursor = conn.execute(
+        """UPDATE documento
+           SET tier0_passou = ?, tier1_relevante = ?, tier1_confianca = ?,
+               sort_reivindicado_por_run_id = NULL, sort_reivindicado_em = NULL
+           WHERE id = ? AND tier1_relevante IS NULL
+             AND sort_reivindicado_por_run_id = ?""",
+        (int(e_acao_sindical), int(e_acao_sindical), confianca, documento_id, run_id),
+    )
+    return cursor.rowcount == 1
+
+
 def definir_alvo_evento(conn: sqlite3.Connection, evento_id: int, alvo_id: int) -> None:
     """Liga o evento ao `alvo` polimórfico (PRECOLETA.md §6.2).
 
@@ -825,9 +936,9 @@ def marcar_roteamento_evento(
     código jamais escreveu** — `confianca_crua`, `confianca_calibrada`, `rota` e
     `vertical_foco` existiam no schema desde 2026-08 esperando por este estágio.
 
-    É por isso que `v_proveniencia` faz `COALESCE(rota, 'humano')`: sem ninguém
-    escrevendo, todo evento contava como humano, e o rodapé de proveniência do painel
-    exibia um número que não distinguia nada."""
+    A rota é uma decisão operacional e não prova quem produziu a categoria. Desde a
+    migração 012, `v_proveniencia` deriva a autoria da codificação A vigente e mantém
+    este campo em eixo separado no painel."""
     conn.execute(
         "UPDATE evento SET rota = ?, confianca_crua = ?, confianca_calibrada = ?, "
         "vertical_foco = ? WHERE id = ?",
@@ -863,16 +974,34 @@ def inserir_evento(
     escala: str | None,
     criado_em: str,
     criado_por: str,
+    varredura_origem_id: int | None = None,
 ) -> int:
-    cursor = conn.execute(
-        """
-        INSERT INTO evento
-          (tipo_repertorio, data_inicio, data_fim, escala, status_verificacao,
-           criado_em, criado_por)
-        VALUES (?, ?, ?, ?, 'proposto', ?, ?)
-        """,
-        (tipo_repertorio, data_inicio, data_fim, escala, criado_em, criado_por),
+    parametros = (
+        tipo_repertorio,
+        data_inicio,
+        data_fim,
+        escala,
+        criado_em,
+        criado_por,
     )
+    if varredura_origem_id is None:
+        # Compatibilidade necessária para inspecionar/semear uma base anterior à
+        # migração 012 durante o ensaio de upgrade.
+        cursor = conn.execute(
+            """INSERT INTO evento
+               (tipo_repertorio, data_inicio, data_fim, escala,
+                status_verificacao, criado_em, criado_por)
+               VALUES (?, ?, ?, ?, 'proposto', ?, ?)""",
+            parametros,
+        )
+    else:
+        cursor = conn.execute(
+            """INSERT INTO evento
+               (tipo_repertorio, data_inicio, data_fim, escala,
+                status_verificacao, criado_em, criado_por, varredura_origem_id)
+               VALUES (?, ?, ?, ?, 'proposto', ?, ?, ?)""",
+            (*parametros, varredura_origem_id),
+        )
     assert cursor.lastrowid is not None
     return cursor.lastrowid
 
@@ -1083,6 +1212,7 @@ def inserir_campanha(
     evidencia_coordenacao: str,
     alvo_empresa_id: int | None = None,
     alvo_id: int | None = None,
+    varredura_origem_id: int | None = None,
 ) -> int:
     """`e_transnacional` nunca é passado aqui — fica NULL até ratificação humana (M7),
     nunca escrito pelo pipeline (IMPLEMENTATION_PLAN.md §3.2).
@@ -1096,13 +1226,40 @@ def inserir_campanha(
         """
         INSERT INTO campanha
           (nome, alvo_empresa_id, alvo_id, corpo_coordenador_id, evidencia_coordenacao,
-           status_verificacao)
-        VALUES (?, ?, ?, ?, ?, 'proposto')
+           status_verificacao, varredura_origem_id)
+        VALUES (?, ?, ?, ?, ?, 'proposto', ?)
         """,
-        (nome, alvo_empresa_id, alvo_id, corpo_coordenador_id, evidencia_coordenacao),
+        (
+            nome,
+            alvo_empresa_id,
+            alvo_id,
+            corpo_coordenador_id,
+            evidencia_coordenacao,
+            varredura_origem_id,
+        ),
     )
     assert cursor.lastrowid is not None
     return cursor.lastrowid
+
+
+def varredura_origem_comum_eventos(
+    conn: sqlite3.Connection, evento_ids: tuple[int, ...]
+) -> int | None:
+    """Retorna a origem apenas quando todos os eventos compartilham uma varredura."""
+    if not evento_ids:
+        return None
+    placeholders = ", ".join("?" for _ in evento_ids)
+    row = conn.execute(
+        f"""SELECT COUNT(*) AS total, COUNT(varredura_origem_id) AS com_origem,
+                   MIN(varredura_origem_id) AS menor, MAX(varredura_origem_id) AS maior
+            FROM evento WHERE id IN ({placeholders})""",  # noqa: S608 — placeholders internos
+        evento_ids,
+    ).fetchone()
+    if row["total"] != len(set(evento_ids)) or row["com_origem"] != row["total"]:
+        return None
+    if row["menor"] != row["maior"]:
+        return None
+    return int(row["menor"])
 
 
 def vincular_campanha_evento(conn: sqlite3.Connection, campanha_id: int, evento_id: int) -> None:
@@ -1146,6 +1303,8 @@ def inserir_codificacao(
     llm_call_id: int | None = None,
     prompt_versao: str | None = None,
     schema_versao: str | None = None,
+    estado: str = "presente",
+    justificativa_modelo: str | None = None,
 ) -> int:
     """Camadas A/B ancoram em `evento_id`; Camada C ancora em `campanha_id`
     (CHECK constraint do 001_init.sql — violar isso levanta sqlite3.IntegrityError).
@@ -1164,10 +1323,11 @@ def inserir_codificacao(
         INSERT INTO codificacao
           (evento_id, campanha_id, camada, valor, modo, subdimensao, codificador_id,
            confianca, codebook_versao, criado_em, nota, llm_call_id, prompt_versao,
-           schema_versao)
+           schema_versao, estado, justificativa_modelo)
         VALUES (:evento_id, :campanha_id, :camada, :valor, :modo, :subdimensao,
                 :codificador_id, :confianca, :codebook_versao, :criado_em, :nota,
-                :llm_call_id, :prompt_versao, :schema_versao)
+                :llm_call_id, :prompt_versao, :schema_versao, :estado,
+                :justificativa_modelo)
         """,
         {
             "evento_id": evento_id,
@@ -1184,10 +1344,91 @@ def inserir_codificacao(
             "llm_call_id": llm_call_id,
             "prompt_versao": prompt_versao,
             "schema_versao": schema_versao,
+            "estado": estado,
+            "justificativa_modelo": justificativa_modelo,
         },
     )
     assert cursor.lastrowid is not None
     return cursor.lastrowid
+
+
+def inserir_avaliacao_pra(
+    conn: sqlite3.Connection,
+    *,
+    camada: str,
+    estado: str,
+    justificativa: str,
+    codificador_id: str,
+    confianca: float,
+    codebook_versao: str,
+    criado_em: str,
+    llm_call_id: int,
+    prompt_versao: str,
+    schema_versao: str,
+    evento_id: int | None = None,
+    campanha_id: int | None = None,
+) -> int:
+    """Marca uma unidade como processada mesmo quando nenhuma classe positiva existe."""
+    cursor = conn.execute(
+        """
+        INSERT INTO avaliacao_pra
+          (evento_id, campanha_id, camada, estado, justificativa, codificador_id,
+           confianca, codebook_versao, criado_em, llm_call_id, prompt_versao,
+           schema_versao)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            evento_id,
+            campanha_id,
+            camada,
+            estado,
+            justificativa,
+            codificador_id,
+            confianca,
+            codebook_versao,
+            criado_em,
+            llm_call_id,
+            prompt_versao,
+            schema_versao,
+        ),
+    )
+    assert cursor.lastrowid is not None
+    return cursor.lastrowid
+
+
+@dataclass(frozen=True)
+class AvaliacaoPRADB:
+    estado: str
+    justificativa: str
+    codificador_id: str
+    confianca: float | None
+
+
+def avaliacoes_pra(
+    conn: sqlite3.Connection,
+    *,
+    camada: str,
+    evento_id: int | None = None,
+    campanha_id: int | None = None,
+) -> list[AvaliacaoPRADB]:
+    coluna, unidade_id = (
+        ("evento_id", evento_id) if evento_id is not None else ("campanha_id", campanha_id)
+    )
+    if unidade_id is None:
+        raise ValueError("informe evento_id ou campanha_id")
+    rows = conn.execute(
+        f"""SELECT estado, justificativa, codificador_id, confianca
+            FROM avaliacao_pra WHERE {coluna} = ? AND camada = ?
+            ORDER BY criado_em""",  # noqa: S608 — coluna é constante interna
+        (unidade_id, camada),
+    ).fetchall()
+    return [
+        AvaliacaoPRADB(
+            estado=row["estado"], justificativa=row["justificativa"],
+            codificador_id=row["codificador_id"], confianca=row["confianca"],
+        )
+        for row in rows
+    ]
 
 
 def inserir_codificacao_span(
@@ -1233,6 +1474,8 @@ class CodificacaoDB:
     codebook_versao: str
     criado_em: str
     nota: str | None
+    estado: str
+    justificativa_modelo: str | None
     spans: tuple[SpanDB, ...]
 
 
@@ -1241,7 +1484,8 @@ def _codificacoes(
 ) -> list[CodificacaoDB]:
     sql = (
         "SELECT c.id, c.camada, c.valor, c.modo, c.subdimensao, c.codificador_id, "
-        "cd.tipo AS codificador_tipo, c.confianca, c.codebook_versao, c.criado_em, c.nota "
+        "cd.tipo AS codificador_tipo, c.confianca, c.codebook_versao, c.criado_em, c.nota, "
+        "c.estado, c.justificativa_modelo "
         "FROM codificacao c JOIN codificador cd ON cd.id = c.codificador_id "
         f"WHERE c.{coluna} = ?"  # noqa: S608 — coluna é constante interna, não input do usuário
     )
@@ -1271,6 +1515,8 @@ def _codificacoes(
                 codebook_versao=row["codebook_versao"],
                 criado_em=row["criado_em"],
                 nota=row["nota"],
+                estado=row["estado"],
+                justificativa_modelo=row["justificativa_modelo"],
                 spans=tuple(
                     SpanDB(
                         documento_id=s["documento_id"],
@@ -1458,13 +1704,14 @@ class AtorEventoDB:
     organizacao_id: int
     nome: str
     nivel: str
+    tipo: str
     papel: str | None
 
 
 def atores_de_evento(conn: sqlite3.Connection, evento_id: int) -> list[AtorEventoDB]:
     rows = conn.execute(
         """
-        SELECT o.id, o.nome, o.nivel, ea.papel FROM evento_ator ea
+        SELECT o.id, o.nome, o.nivel, o.tipo, ea.papel FROM evento_ator ea
         JOIN organizacao o ON o.id = ea.organizacao_id
         WHERE ea.evento_id = ? ORDER BY o.nome
         """,
@@ -1472,7 +1719,8 @@ def atores_de_evento(conn: sqlite3.Connection, evento_id: int) -> list[AtorEvent
     ).fetchall()
     return [
         AtorEventoDB(
-            organizacao_id=row["id"], nome=row["nome"], nivel=row["nivel"], papel=row["papel"]
+            organizacao_id=row["id"], nome=row["nome"], nivel=row["nivel"],
+            tipo=row["tipo"], papel=row["papel"]
         )
         for row in rows
     ]
@@ -1630,7 +1878,7 @@ def ratificar_campanha_evento(
 class EventoCamadaBDB:
     evento_id: int
     tipo_repertorio: str
-    atores: tuple[tuple[str, str], ...]  # (nome, nivel)
+    atores: tuple[tuple[str, str, str], ...]  # (nome, nivel, tipo)
     paises: tuple[str, ...]
     documento_id: int
     texto: str
@@ -1655,6 +1903,9 @@ def eventos_pendentes_camada_b(
         "WHERE e.status_verificacao IN ('proposto','ratificado') "
         "AND EXISTS (SELECT 1 FROM documento d WHERE d.evento_id = e.id AND d.texto IS NOT NULL) "
         "AND NOT EXISTS ("
+        "  SELECT 1 FROM avaliacao_pra ap WHERE ap.evento_id = e.id AND ap.camada = 'B' "
+        "  AND ap.codificador_id LIKE 'pipeline:%'"
+        ") AND NOT EXISTS ("
         "  SELECT 1 FROM codificacao c WHERE c.evento_id = e.id AND c.camada = 'B' "
         "  AND c.codificador_id LIKE 'pipeline:%'"
         ") ORDER BY e.id"
@@ -1675,9 +1926,9 @@ def eventos_pendentes_camada_b(
         if doc is None:
             continue
         atores = tuple(
-            (r["nome"], r["nivel"])
+            (r["nome"], r["nivel"], r["tipo"])
             for r in conn.execute(
-                "SELECT o.nome, o.nivel FROM evento_ator ea "
+                "SELECT o.nome, o.nivel, o.tipo FROM evento_ator ea "
                 "JOIN organizacao o ON o.id = ea.organizacao_id WHERE ea.evento_id = ?",
                 (row["evento_id"],),
             ).fetchall()
@@ -1697,12 +1948,21 @@ def eventos_pendentes_camada_b(
 
 
 @dataclass(frozen=True)
+class EvidenciaCampanhaDB:
+    evento_id: int
+    documento_id: int
+    fonte_slug: str
+    titulo: str | None
+    texto: str
+
+
+@dataclass(frozen=True)
 class CampanhaCamadaCDB:
     campanha_id: int
     alvo_descricao: str
     paises: tuple[str, ...]
     evidencia_coordenacao: str
-    eventos_resumo: str
+    evidencias: tuple[EvidenciaCampanhaDB, ...]
 
 
 def campanhas_pendentes_camada_c(
@@ -1713,6 +1973,9 @@ def campanhas_pendentes_camada_c(
         "FROM campanha c "
         "WHERE c.status_verificacao IN ('proposto','ratificado') "
         "AND NOT EXISTS ("
+        "  SELECT 1 FROM avaliacao_pra ap WHERE ap.campanha_id = c.id AND ap.camada = 'C' "
+        "  AND ap.codificador_id LIKE 'pipeline:%'"
+        ") AND NOT EXISTS ("
         "  SELECT 1 FROM codificacao cod WHERE cod.campanha_id = c.id AND cod.camada = 'C' "
         "  AND cod.codificador_id LIKE 'pipeline:%'"
         ") ORDER BY c.id"
@@ -1727,18 +1990,32 @@ def campanhas_pendentes_camada_c(
     for row in rows:
         eventos = eventos_de_campanha(conn, row["campanha_id"])
         paises = tuple(sorted({p for e in eventos for p in e.paises}))
-        linhas_resumo = [
-            f"- {e.tipo_repertorio} em {', '.join(e.paises)} "
-            f"({e.data_inicio or 'data desconhecida'})"
-            for e in eventos
-        ]
+        evidencias: list[EvidenciaCampanhaDB] = []
+        for evento in eventos:
+            doc = conn.execute(
+                """SELECT d.id, d.titulo, d.texto, f.slug AS fonte_slug
+                   FROM documento d JOIN fonte f ON f.id = d.fonte_id
+                   WHERE d.evento_id = ? AND d.texto IS NOT NULL AND trim(d.texto) <> ''
+                   ORDER BY length(d.texto) DESC, d.id LIMIT 1""",
+                (evento.evento_id,),
+            ).fetchone()
+            if doc is not None:
+                evidencias.append(
+                    EvidenciaCampanhaDB(
+                        evento_id=evento.evento_id,
+                        documento_id=doc["id"],
+                        fonte_slug=doc["fonte_slug"],
+                        titulo=doc["titulo"],
+                        texto=doc["texto"],
+                    )
+                )
         resultado.append(
             CampanhaCamadaCDB(
                 campanha_id=row["campanha_id"],
                 alvo_descricao=row["nome"],
                 paises=paises,
                 evidencia_coordenacao=row["evidencia_coordenacao"] or "(sem evidência registrada)",
-                eventos_resumo="\n".join(linhas_resumo),
+                evidencias=tuple(evidencias),
             )
         )
     return resultado
@@ -1751,6 +2028,9 @@ class SaudeFonteDB:
     tier: int
     idioma: str
     ativa: bool
+    estado_descoberta: str
+    regiao: str | None
+    motivo_suspensao: str | None
     ultimo_fetch: str | None
     total_documentos: int
     taxa_extracao_vazia: float
@@ -1762,7 +2042,8 @@ class SaudeFonteDB:
 def saude_fontes(conn: sqlite3.Connection) -> list[SaudeFonteDB]:
     rows = conn.execute(
         """
-        SELECT f.slug, f.publisher, f.tier, f.idioma, f.ativa, f.ultimo_fetch,
+        SELECT f.slug, f.publisher, f.tier, f.idioma, f.ativa, f.estado_descoberta,
+          f.regiao, f.motivo_suspensao, f.ultimo_fetch,
           COUNT(d.id) AS total_documentos,
           SUM(CASE WHEN d.texto IS NULL OR trim(d.texto) = '' THEN 1 ELSE 0 END) AS vazios,
           SUM(CASE WHEN d.tier0_passou = 1 THEN 1 ELSE 0 END) AS passaram_tier0,
@@ -1783,6 +2064,9 @@ def saude_fontes(conn: sqlite3.Connection) -> list[SaudeFonteDB]:
                 tier=row["tier"],
                 idioma=row["idioma"],
                 ativa=bool(row["ativa"]),
+                estado_descoberta=row["estado_descoberta"],
+                regiao=row["regiao"],
+                motivo_suspensao=row["motivo_suspensao"],
                 ultimo_fetch=row["ultimo_fetch"],
                 total_documentos=total,
                 taxa_extracao_vazia=(vazios / total) if total else 0.0,
@@ -2729,12 +3013,16 @@ def contagens_pendentes(conn: sqlite3.Connection) -> PendentesDB:
             "SELECT COUNT(*) AS n FROM evento e WHERE e.status_verificacao IN "
             "('proposto','ratificado') AND EXISTS "
             "(SELECT 1 FROM documento d WHERE d.evento_id = e.id AND d.texto IS NOT NULL) "
+            "AND NOT EXISTS (SELECT 1 FROM avaliacao_pra ap WHERE ap.evento_id = e.id "
+            "AND ap.camada = 'B' AND ap.codificador_id LIKE 'pipeline:%') "
             "AND NOT EXISTS (SELECT 1 FROM codificacao c WHERE c.evento_id = e.id "
             "AND c.camada = 'B' AND c.codificador_id LIKE 'pipeline:%')"
         ),
         pra_c=_n(
             "SELECT COUNT(*) AS n FROM campanha c WHERE c.status_verificacao IN "
             "('proposto','ratificado') AND NOT EXISTS "
+            "(SELECT 1 FROM avaliacao_pra ap WHERE ap.campanha_id = c.id AND ap.camada = 'C' "
+            "AND ap.codificador_id LIKE 'pipeline:%') AND NOT EXISTS "
             "(SELECT 1 FROM codificacao cod WHERE cod.campanha_id = c.id AND cod.camada = 'C' "
             "AND cod.codificador_id LIKE 'pipeline:%')"
         ),
@@ -2751,7 +3039,7 @@ def matriz_codificacoes(
     coluna = "evento_id" if unidade == "evento" else "campanha_id"
     rows = conn.execute(
         f"SELECT {coluna} AS unidade_id, codificador_id, valor FROM codificacao "  # noqa: S608
-        f"WHERE camada = ? AND {coluna} IS NOT NULL",
+        f"WHERE camada = ? AND {coluna} IS NOT NULL AND estado = 'presente'",
         (camada,),
     ).fetchall()
     resultado: dict[int, dict[str, list[str]]] = {}

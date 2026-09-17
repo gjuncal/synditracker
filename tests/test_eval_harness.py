@@ -88,6 +88,41 @@ def test_avaliar_tier1_marca_falhas() -> None:
     assert relatorio.falhas == ("b",)
 
 
+def test_avaliar_tier1_calcula_matriz_com_negativos() -> None:
+    gold = [
+        _evento("tp", True),
+        _evento("fn", True),
+        _evento("tn", False),
+        _evento("fp", False),
+    ]
+
+    relatorio = avaliar_tier1(gold, lambda evento: evento.id in {"tp", "fp"})
+
+    assert (relatorio.tp, relatorio.fp, relatorio.tn, relatorio.fn) == (1, 1, 1, 1)
+    assert relatorio.precisao == pytest.approx(0.5)
+    assert relatorio.recall == pytest.approx(0.5)
+    assert relatorio.f1 == pytest.approx(0.5)
+    assert relatorio.acuracia == pytest.approx(0.5)
+
+
+def test_avaliar_tier1_conta_erro_como_abstencao_sem_inflar_recall() -> None:
+    gold = [_evento("ok", True), _evento("erro-positivo", True), _evento("erro-negativo", False)]
+
+    def _classificar(evento: GoldEvento) -> bool:
+        if evento.id.startswith("erro"):
+            raise RuntimeError("timeout")
+        return True
+
+    relatorio = avaliar_tier1(gold, _classificar)
+
+    assert relatorio.tp == 1
+    assert relatorio.abstencoes_positivas == 1
+    assert relatorio.abstencoes_negativas == 1
+    assert relatorio.recall == pytest.approx(0.5)
+    assert relatorio.recall_respostas_validas == pytest.approx(1.0)
+    assert relatorio.cobertura == pytest.approx(1 / 3)
+
+
 def test_gold_real_bate_criterio_de_aceite_do_m0() -> None:
     """IMPLEMENTATION_PLAN.md §7 M0: 'outro' em <20% dos eventos, senão o codebook
     está errado. Trava isso como regressão — se alguém adicionar eventos ao gold/ e

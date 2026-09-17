@@ -1,0 +1,29 @@
+versao: "2026-09-06.1"
+congelada_em: "2026-09-06"
+
+# A política é deliberadamente conservadora. O gate aprova somente um canário;
+# a troca total continua exigindo decisão humana e mantém o incumbent recuperável.
+min_repeticoes: 3
+min_varreduras_shadow: 4
+min_schema_valido: 0.99
+max_regressao_recall: 0.01
+min_ganho_qualidade: 0.01
+max_razao_custo: 1.25
+max_razao_p95: 1.25
+min_acordos_revisados_por_varredura: 1
+idiomas_criticos: [ar, bn, de, es, fr, pt]
+regioes_criticas: [africa, america_latina_caribe, asia]
+confianca_intervalo: 0.95
+reamostragens: 2000
+semente: 5062026
+
+roteamento:
+  producao_por_tier:
+    1: incumbent-v4-flash
+    2: incumbent-v4-flash
+  arbitro: arbitro-v4-pro
+  limiar_baixa_confianca: 0.70
+  retries_schema: 1
+  novidade_para_humano: true
+  promocao_gradual: canario
+  rollback: incumbent-v4-flash

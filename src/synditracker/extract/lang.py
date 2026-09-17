@@ -36,7 +36,12 @@ _CARACTERE_SUBSTITUICAO = "�"
 # português vinha com score -477 e "oi" (2 caracteres) vinha com score +9, ou seja, a
 # magnitude cresce com o TAMANHO do texto, não com a confiança. Normalizado, "oi" cai
 # para ~0.17 (baixo, correto) e a frase em português para ~1.0.
-_IDENTIFICADOR = LanguageIdentifier.from_pickled_model(MODEL_FILE, norm_probs=True)
+# py3langid 0.4 renomeou a fábrica pública; manter o fallback permite abrir bancos e
+# executar a suíte tanto no ambiente anterior (0.3.x) quanto numa instalação limpa.
+_fabrica_identificador = getattr(LanguageIdentifier, "from_model_file", None)
+if _fabrica_identificador is None:
+    _fabrica_identificador = LanguageIdentifier.from_pickled_model
+_IDENTIFICADOR = _fabrica_identificador(MODEL_FILE, norm_probs=True)
 
 
 @dataclass(frozen=True)

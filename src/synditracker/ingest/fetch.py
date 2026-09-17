@@ -18,9 +18,11 @@ ninguém está olhando a saída no momento em que um servidor começa a reclamar
 from __future__ import annotations
 
 import email.utils
+import ipaddress
+import socket
 import time
 import urllib.robotparser as robotparser
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import urlsplit
@@ -53,6 +55,32 @@ STATUS_RETENTAVEIS = frozenset({429, 502, 503, 504})
 # obedece literalmente trava o run inteiro num item só. Acima disso, desiste e devolve
 # `limite_taxa` — o alvo volta no próximo ciclo do agendador.
 ESPERA_MAXIMA_S = 30.0
+MAX_REDIRECIONAMENTOS = 5
+MAX_CORPO_BYTES = 10 * 1024 * 1024
+
+
+def validar_url_publica(url: str, *, resolver: Callable[[str], Sequence[str]] | None = None) -> str:
+    """Aceita só HTTP(S) público; impede SSRF também em URLs descobertas."""
+    parsed = urlsplit(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username:
+        raise ValueError("URL exige esquema http(s), host e não aceita credenciais")
+    host = parsed.hostname.rstrip(".")
+    try:
+        ips = [str(ipaddress.ip_address(host))]
+    except ValueError:
+        try:
+            ips = list(resolver(host) if resolver else _resolver(host))
+        except OSError as exc:
+            raise ValueError(f"host não pôde ser resolvido: {host}") from exc
+    if not ips or any(not ipaddress.ip_address(ip).is_global for ip in ips):
+        raise ValueError("URL resolve para endereço interno ou não público")
+    return url
+
+
+def _resolver(host: str) -> tuple[str, ...]:
+    return tuple(
+        {str(item[4][0]) for item in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)}
+    )
 
 
 @dataclass(frozen=True)
@@ -207,12 +235,16 @@ class Fetcher:
         respeitar_robots: bool = True,
         rate_limit_rps: float = 1.0,
         client: httpx.Client | None = None,
+        resolver: Callable[[str], Sequence[str]] | None = None,
+        max_body_bytes: int = MAX_CORPO_BYTES,
     ) -> None:
         self._user_agent = user_agent
         self._respeitar_robots = respeitar_robots
-        self._client = client or httpx.Client(follow_redirects=True, timeout=15.0)
+        self._client = client or httpx.Client(follow_redirects=False, timeout=15.0)
         self._limiter = DomainRateLimiter(rate_limit_rps)
         self._robots = RobotsCache(user_agent=user_agent, client=self._client)
+        self._resolver = resolver
+        self._max_body_bytes = max_body_bytes
 
     def close(self) -> None:
         self._client.close()
@@ -226,36 +258,67 @@ class Fetcher:
     def fetch(
         self, url: str, *, etag: str | None = None, last_modified: str | None = None
     ) -> FetchResult:
-        if self._respeitar_robots:
-            if not self._robots.allowed(url):
-                return FetchResult(status="robots_bloqueado", erro=f"robots.txt bloqueia {url}")
-            atraso = self._robots.crawl_delay(url)
-            if atraso is not None:
-                self._limiter.definir_minimo(urlsplit(url).netloc, atraso)
-
         headers = {"User-Agent": self._user_agent}
         if etag:
             headers["If-None-Match"] = etag
         if last_modified:
             headers["If-Modified-Since"] = last_modified
 
-        self._limiter.wait(urlsplit(url).netloc)
-        try:
-            response = self._get_com_retry(url, headers)
-        except _RespostaRetentavel as exc:
-            return FetchResult(
-                status="limite_taxa",
-                status_code=exc.status_code,
-                erro=f"HTTP {exc.status_code} depois do retry — servidor pediu para esperar",
-            )
-        except httpx.HTTPError as exc:
-            return FetchResult(status="erro", erro=str(exc))
+        for _ in range(MAX_REDIRECIONAMENTOS + 1):
+            try:
+                validar_url_publica(url, resolver=self._resolver)
+            except ValueError as exc:
+                return FetchResult(status="erro", erro=str(exc))
+            if self._respeitar_robots:
+                if not self._robots.allowed(url):
+                    return FetchResult(status="robots_bloqueado", erro=f"robots.txt bloqueia {url}")
+                atraso = self._robots.crawl_delay(url)
+                if atraso is not None:
+                    self._limiter.definir_minimo(urlsplit(url).netloc, atraso)
+
+            self._limiter.wait(urlsplit(url).netloc)
+            try:
+                response = self._get_com_retry(url, headers)
+            except _RespostaRetentavel as exc:
+                return FetchResult(
+                    status="limite_taxa",
+                    status_code=exc.status_code,
+                    erro=f"HTTP {exc.status_code} depois do retry — servidor pediu para esperar",
+                )
+            except httpx.HTTPError as exc:
+                return FetchResult(status="erro", erro=str(exc))
+
+            if response.status_code in {301, 302, 303, 307, 308}:
+                destino = response.headers.get("location")
+                if not destino:
+                    return FetchResult(
+                        status="erro",
+                        status_code=response.status_code,
+                        erro="redirect sem Location",
+                    )
+                url = str(response.url.join(destino))
+                headers.pop("If-None-Match", None)
+                headers.pop("If-Modified-Since", None)
+                continue
+            break
+        else:
+            return FetchResult(status="erro", erro="muitos redirecionamentos")
 
         if response.status_code == 304:
             return FetchResult(status="not_modified", status_code=304)
         if response.is_error:
             return FetchResult(
                 status="erro", status_code=response.status_code, erro=f"HTTP {response.status_code}"
+            )
+
+        tamanho = response.headers.get("content-length")
+        if tamanho and tamanho.isdigit() and int(tamanho) > self._max_body_bytes:
+            return FetchResult(
+                status="erro", status_code=response.status_code, erro="corpo excede limite"
+            )
+        if len(response.content) > self._max_body_bytes:
+            return FetchResult(
+                status="erro", status_code=response.status_code, erro="corpo excede limite"
             )
 
         return FetchResult(

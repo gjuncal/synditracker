@@ -190,46 +190,61 @@ sindicatos_atores:
   - termo: "International Trade Union Confederation"
     aliases: ["ITUC", "Confédération Syndicale Internationale", "CSI"]
     nivel: internacional
+    tipo: federacao_confederacao
   - termo: "World Federation of Trade Unions"
     aliases: ["WFTU", "FSM", "Federación Sindical Mundial"]
     nivel: internacional
+    tipo: federacao_confederacao
   - termo: "International Transport Workers' Federation"
     aliases: ["ITF"]
     nivel: internacional
+    tipo: federacao_confederacao
   - termo: "IndustriALL Global Union"
     aliases: ["IndustriALL"]
     nivel: internacional
+    tipo: federacao_confederacao
   - termo: "UNI Global Union"
     aliases: ["UNI Global"]
     nivel: internacional
+    tipo: federacao_confederacao
   - termo: "Building and Wood Workers' International"
     aliases: ["BWI"]
     nivel: internacional
+    tipo: federacao_confederacao
   - termo: "International Union of Food, Agricultural, Hotel, Restaurant, Catering, Tobacco and Allied Workers' Associations"
     aliases: ["IUF"]
     nivel: internacional
+    tipo: federacao_confederacao
   - termo: "Public Services International"
     aliases: ["PSI"]
     nivel: internacional
+    tipo: federacao_confederacao
   - termo: "Education International"
     aliases: ["EI"]
     nivel: internacional
+    tipo: federacao_confederacao
   - termo: "International Domestic Workers Federation"
     aliases: ["IDWF"]
     nivel: internacional
+    tipo: federacao_confederacao
   - termo: "International Labour Organization"
     aliases: ["ILO", "OIT", "Organização Internacional do Trabalho"]
     nivel: internacional
+    tipo: organizacao_apoio
   - termo: "UNI Americas"
     nivel: regional
+    tipo: federacao_confederacao
   - termo: "ITF Americas"
     nivel: regional
+    tipo: federacao_confederacao
   - termo: "Confederación Sindical de Trabajadores y Trabajadoras de las Américas"
     aliases: ["CSA"]
     nivel: regional
+    tipo: federacao_confederacao
   - termo: "European Trade Union Confederation"
     aliases: ["ETUC"]
     nivel: regional
+    tipo: federacao_confederacao
 
 verbos_acao:
   pt:

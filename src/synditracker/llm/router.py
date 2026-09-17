@@ -39,6 +39,9 @@ class TierAlvo(BaseModel):
     mode: str
     timeout_s: float = Field(default=90.0, gt=0)
     max_tokens: int | None = Field(default=None, gt=0)
+    # OpenRouter aceita esta preferência por requisição. Mantê-la junto ao tier torna
+    # a exceção auditável na configuração, em vez de escondê-la no cliente HTTP.
+    zero_data_retention: bool = True
     preco_usd_por_milhao: Precificacao | None = None
 
 

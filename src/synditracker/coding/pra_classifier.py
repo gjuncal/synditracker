@@ -35,6 +35,8 @@ class ResultadoCamadaBProtocol(Protocol):
     consegue garantir estaticamente (ver docstring do módulo)."""
 
     recursos: list[Any]
+    estado: str
+    justificativa_estado: str
     confianca: float
 
 
@@ -119,7 +121,7 @@ def classificar_camada_c(
     alvo_descricao: str,
     paises: list[str],
     evidencia_coordenacao: str,
-    eventos_resumo: str,
+    evidencias: list[dict[str, object]],
     alvo: TierAlvo,
     prompt_nome: str,
     prompts_dir: Path,
@@ -132,7 +134,7 @@ def classificar_camada_c(
         "alvo": alvo_descricao,
         "paises": paises,
         "evidencia_coordenacao": evidencia_coordenacao,
-        "eventos_resumo": eventos_resumo,
+        "evidencias": evidencias,
     }
     return extract(
         schema,

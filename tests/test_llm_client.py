@@ -35,42 +35,46 @@ def _resposta_tool_call(
     prompt_tokens: int = 50,
     completion_tokens: int = 20,
     cached_tokens: int = 0,
+    provider: str | None = None,
+    cost: float | None = None,
 ) -> httpx.Response:
-    return httpx.Response(
-        200,
-        json={
-            "id": "x",
-            "object": "chat.completion",
-            "created": 1,
-            "model": "deepseek-v4-flash",
-            "choices": [
-                {
-                    "index": 0,
-                    "finish_reason": "tool_calls",
-                    "message": {
-                        "role": "assistant",
-                        "content": None,
-                        "tool_calls": [
-                            {
-                                "id": "call_1",
-                                "type": "function",
-                                "function": {
-                                    "name": nome_schema,
-                                    "arguments": json.dumps(argumentos),
-                                },
-                            }
-                        ],
-                    },
-                }
-            ],
-            "usage": {
-                "prompt_tokens": prompt_tokens,
-                "completion_tokens": completion_tokens,
-                "total_tokens": prompt_tokens + completion_tokens,
-                "prompt_tokens_details": {"cached_tokens": cached_tokens},
-            },
+    corpo: dict[str, object] = {
+        "id": "x",
+        "object": "chat.completion",
+        "created": 1,
+        "model": "deepseek-v4-flash",
+        "choices": [
+            {
+                "index": 0,
+                "finish_reason": "tool_calls",
+                "message": {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "call_1",
+                            "type": "function",
+                            "function": {
+                                "name": nome_schema,
+                                "arguments": json.dumps(argumentos),
+                            },
+                        }
+                    ],
+                },
+            }
+        ],
+        "usage": {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": prompt_tokens + completion_tokens,
+            "prompt_tokens_details": {"cached_tokens": cached_tokens},
         },
-    )
+    }
+    if provider is not None:
+        corpo["provider"] = provider
+    if cost is not None:
+        corpo["usage"]["cost"] = cost  # type: ignore[index]
+    return httpx.Response(200, json=corpo)
 
 
 def test_extract_sucesso(respx_mock: object, tmp_path: Path) -> None:
@@ -84,6 +88,8 @@ def test_extract_sucesso(respx_mock: object, tmp_path: Path) -> None:
             prompt_tokens=120,
             completion_tokens=15,
             cached_tokens=100,
+            provider="DeepInfra",
+            cost=0.0012,
         )
     )
 
@@ -105,6 +111,13 @@ def test_extract_sucesso(respx_mock: object, tmp_path: Path) -> None:
     assert resultado.tokens_out == 15
     assert resultado.tokens_cache_read == 100
     assert resultado.latencia_ms >= 0
+    assert resultado.endpoint == "https://api.deepseek.com"
+    assert resultado.provider_upstream == "DeepInfra"
+    assert resultado.model_resposta == "deepseek-v4-flash"
+    assert resultado.finish_reason == "tool_calls"
+    assert resultado.tentativas == 1
+    assert len(resultado.saida_hash) == 64
+    assert resultado.custo_faturado_usd == pytest.approx(0.0012)
 
 
 def test_extract_sem_chave_nao_toca_rede(respx_mock: object, tmp_path: Path) -> None:
@@ -215,6 +228,41 @@ def test_extract_envia_max_tokens_do_tier(respx_mock: object, tmp_path: Path) ->
 
     corpo = json.loads(rota.calls.last.request.content)
     assert corpo["max_tokens"] == 777
+
+
+def test_extract_envia_roteamento_fixo_do_benchmark(respx_mock: object, tmp_path: Path) -> None:
+    template = tmp_path / "triagem.jinja"
+    template.write_text("Texto: {{ texto }}", encoding="utf-8")
+    rota = respx_mock.post("https://openrouter.ai/api/v1/chat/completions").mock(
+        return_value=_resposta_tool_call(
+            "TriagemResultado",
+            {"e_acao_sindical": True, "confianca": 0.9, "justificativa": "greve"},
+        )
+    )
+
+    extract(
+        TriagemResultado,
+        {"texto": "Greve."},
+        _tier_alvo(provider="openrouter", model="modelo-x"),
+        prompt_nome="triagem.jinja",
+        prompts_dir=tmp_path,
+        api_key="chave-de-teste",
+        request_options={
+            "temperature": 0,
+            "extra_body": {
+                "provider": {
+                    "only": ["deepinfra"],
+                    "allow_fallbacks": False,
+                    "require_parameters": True,
+                }
+            },
+        },
+    )
+
+    corpo = json.loads(rota.calls.last.request.content)
+    assert corpo["temperature"] == 0
+    assert corpo["provider"]["only"] == ["deepinfra"]
+    assert corpo["provider"]["allow_fallbacks"] is False
 
 
 def test_extract_timeout_vira_llmtimeout_legivel(respx_mock: object, tmp_path: Path) -> None:

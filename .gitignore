@@ -24,8 +24,8 @@ htmlcov/
 .vscode/
 .idea/
 
-# Documentos internos de desenvolvimento — não fazem parte do produto entregue,
-# ficam só no ambiente local de trabalho.
+# Internal development documents are not part of the delivered product and remain
+# only in the local working environment.
 /CLAUDE.md
 /DESIGN.md
 /IMPLEMENTATION_PLAN.md
@@ -34,7 +34,7 @@ htmlcov/
 /IMPLEMENTACAO_DESCOBERTA.md
 /MELHORIAS_DESCOBERTA.md
 
-# Artefatos locais do Claude Code — ferramenta de desenvolvimento, não faz parte
-# da aplicação entregue. `launch.json` era rastreado (definia como subir a UI) e
-# saiu do controle de versão junto com o resto.
+# Local Claude Code artifacts belong to the development tool, not the delivered
+# application. `launch.json` used to be tracked (it defined how to start the UI) and
+# was removed from version control with the rest of these artifacts.
 .claude/

@@ -61,8 +61,9 @@ def versao(
     `contexto_estavel` que quem chama declara. A separação é responsabilidade de quem
     monta o contexto (`sort/classifier.py`, `coding/pra_classifier.py`), não daqui —
     é lá que se sabe que `categorias` é estável e `texto` é o documento sob análise.
-    Tier 1 e 2 passam contexto estável vazio porque o contexto deles é inteiramente o
-    documento; a versão deles é o hash do template puro.
+    Tier 1 passa contexto estável vazio; Tier 2 inclui o instrumento de categorias
+    carregado do codebook. Assim, uma revisão da régua muda a versão registrada sem
+    misturar o texto particular de cada documento no hash.
 
     Hash do FONTE, não do render: renderizar exigiria inventar valor para as variáveis
     do documento, e um sentinela de string quebra em `{% for a in atores %}{{ a.nome }}`

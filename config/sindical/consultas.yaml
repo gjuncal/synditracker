@@ -98,3 +98,31 @@ templates:
     padrao: >-
       repeat2:"{termo_sindical}" ("global union alliance" OR "workers network" OR
       "rede sindical" OR "red sindical")
+
+  # M4.4, onda 2: portas de entrada nos cinco idiomas que já tinham gazetteer e
+  # suporte do provedor, mas nenhum braço de consulta ativo. São consultas amplas de
+  # greve; validar precisão e termos com falantes competentes antes de especializá-las.
+  - categoria: greve_total
+    prioridade: media
+    idiomas: [ar]
+    padrao: 'repeat2:"{termo_sindical}" (إضراب OR اعتصام)'
+
+  - categoria: greve_total
+    prioridade: media
+    idiomas: [hi]
+    padrao: 'repeat2:"{termo_sindical}" (हड़ताल OR कामबंदी)'
+
+  - categoria: greve_total
+    prioridade: media
+    idiomas: [bn]
+    padrao: 'repeat2:"{termo_sindical}" (ধর্মঘট OR কর্মবিরতি)'
+
+  - categoria: greve_total
+    prioridade: media
+    idiomas: [id]
+    padrao: 'repeat2:"{termo_sindical}" (mogok OR "aksi buruh")'
+
+  - categoria: greve_total
+    prioridade: media
+    idiomas: [zh]
+    padrao: 'repeat2:"{termo_sindical}" (罢工 OR 停工)'

@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Painel — Descoberta{% endblock %}
+{% block content %}
+  <div class="page-head">
+    <div>
+      <h1>Descoberta</h1>
+      <p>Funil por candidato, cobertura observada e orçamento realmente consumido.</p>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Último orçamento</h2>
+    {% if orcamentos %}
+    <div class="table-wrap"><table><thead><tr><th>Dimensão</th><th>Limite</th><th>Reservado</th><th>Consumido</th><th>Tolerância</th></tr></thead><tbody>
+      {% for o in orcamentos %}<tr><td>{{ o.dimensao|replace('_', ' ') }}</td><td class="mono">{{ o.limite }}</td><td class="mono">{{ o.reservado }}</td><td class="mono">{{ o.consumido }}</td><td class="mono">{{ o.tolerancia }}</td></tr>{% endfor %}
+    </tbody></table></div>
+    {% else %}<p class="empty-note">Nenhuma varredura M4 registrada.</p>{% endif %}
+  </div>
+
+  <h2 style="margin: var(--space-5) 0 var(--space-3)">Perdas por varredura</h2>
+  <div class="card"><div class="table-wrap"><table>
+    <thead><tr><th>Varredura</th><th>Candidatos</th><th>Aguardando fetch</th><th>Aguardando classificação</th><th>Classificados</th><th>Tier 0</th><th>LLM</th><th>Falha técnica</th><th>Expirados</th><th>Duplicados</th></tr></thead>
+    <tbody>{% for v in varreduras %}<tr>
+      <td class="mono">#{{ v.id }}<br />{{ v.iniciada_em[:16] }}</td><td>{{ v.candidatos_unicos }}</td><td>{{ v.aguardando_fetch }}</td><td>{{ v.aguardando_classificacao }}</td><td>{{ v.classificados }}</td><td>{{ v.rejeitados_tier0 }}</td><td>{{ v.rejeitados_llm }}</td><td>{{ v.rejeitados_fetch }}</td><td>{{ v.expirados }}</td><td>{{ v.duplicados }}</td>
+    </tr>{% else %}<tr><td colspan="10" class="empty-note">Nenhuma varredura registrada.</td></tr>{% endfor %}</tbody>
+  </table></div></div>
+  <p class="meta">Fim de orçamento permanece em “aguardando”; falha de fetch não é irrelevância. Os totais usam somente a origem primária de cada URL.</p>
+
+  <h2 style="margin: var(--space-5) 0 var(--space-3)">Cobertura observada</h2>
+  <div class="card"><div class="table-wrap"><table>
+    <thead><tr><th>Varredura</th><th>Idioma</th><th>Região</th><th>Provedor</th><th>Modalidade</th><th>Candidatos</th><th>Documentos</th><th>Classificados</th><th>Eventos</th></tr></thead>
+    <tbody>{% for c in cobertura %}<tr><td>#{{ c.varredura_id }}</td><td>{{ c.idioma }}</td><td>{{ c.regiao }}</td><td>{{ c.provedor }}</td><td>{{ c.modalidade }}</td><td>{{ c.candidatos }}</td><td>{{ c.documentos }}</td><td>{{ c.classificados }}</td><td>{{ c.eventos }}</td></tr>{% else %}<tr><td colspan="9" class="empty-note">Sem cobertura observada.</td></tr>{% endfor %}</tbody>
+  </table></div></div>
+  <p class="meta">Idioma suportado pela peneira não significa consulta ativa nem qualidade medida. Zero observado é diferente de ausência de monitoramento.</p>
+
+  <h2 style="margin: var(--space-5) 0 var(--space-3)">Auditoria de rejeições</h2>
+  <div class="card">
+    <p>
+      {% if estimativa_rejeicoes.proporcao_relevantes is none %}Ainda não há julgamentos suficientes.{% else %}Relevantes estimados entre rejeitados: {{ "%.1f"|format(estimativa_rejeicoes.proporcao_relevantes * 100) }}% ({{ estimativa_rejeicoes.revisados }} revisados).{% endif %}
+      Isso não é recall da busca mundial.
+    </p>
+    <form method="post" action="/painel/descoberta/amostrar"><button class="btn" type="submit">Sortear amostra estratificada</button></form>
+  </div>
+  {% for item in fila_auditoria %}
+  <div class="card" style="margin-top: var(--space-3)">
+    <p class="meta">{{ item.estrato }} · {{ item.dominio }} · {{ item.motivo or 'sem motivo' }}</p>
+    <p><a href="{{ item.url }}" rel="noopener noreferrer">Abrir URL registrada</a></p>
+    <blockquote>{{ item.trecho }}</blockquote>
+    <form method="post" action="/painel/descoberta/auditar/{{ item.id }}">
+      <label for="resultado-{{ item.id }}">Julgamento</label>
+      <select id="resultado-{{ item.id }}" name="resultado" required><option value="relevante">Relevante — falso negativo</option><option value="irrelevante">Irrelevante</option><option value="falha_tecnica">Falha técnica</option><option value="conteudo_indisponivel">Não avaliável</option></select>
+      <label for="nota-{{ item.id }}">Nota</label><input id="nota-{{ item.id }}" name="nota" type="text" />
+      <button class="btn btn-primary" type="submit">Registrar julgamento</button>
+    </form>
+  </div>
+  {% endfor %}
+
+  <h2 style="margin: var(--space-5) 0 var(--space-3)">Política adaptativa</h2>
+  <div class="card">
+    {% if gate_bandit.elegivel %}<p>Dados mínimos presentes para desenhar um canário. A política adaptativa continua desligada até comparação contra a seleção determinística.</p>{% else %}<p>Gate fechado: {{ gate_bandit.motivos|join('; ') }}. A seleção permanece determinística e estratificada.</p>{% endif %}
+  </div>
+{% endblock %}

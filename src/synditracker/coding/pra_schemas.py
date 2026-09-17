@@ -22,6 +22,14 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from synditracker.coding.codebook import Codebook
 
+EstadoAvaliacao = Literal[
+    "presente",
+    "ausente_com_evidencia",
+    "nao_avaliavel",
+    "evidencia_contraditoria",
+]
+EstadoResultado = Literal["avaliado", "nao_avaliavel", "evidencia_contraditoria"]
+
 
 class SpanEvidenciaPRA(BaseModel):
     """O LLM devolve SÓ `texto` — a citação literal. `inicio`/`fim` existem para o
@@ -38,6 +46,10 @@ class SpanEvidenciaPRA(BaseModel):
     fim: int | None = Field(
         default=None, ge=0, description="NÃO PREENCHER — calculado no código."
     )
+
+
+class SpanEvidenciaCampanha(SpanEvidenciaPRA):
+    documento_id: int = Field(ge=1, description="Documento-fonte do qual o trecho foi copiado.")
 
 
 def construir_schema_camada_b(codebook: Codebook) -> type[BaseModel]:
@@ -81,16 +93,26 @@ def construir_schema_camada_b(codebook: Codebook) -> type[BaseModel]:
     class CodificacaoCamadaBResultado(BaseModel):
         model_config = ConfigDict(extra="forbid")
 
-        recursos: list[RecursoCamadaBProposto] = Field(min_length=1)
+        estado: EstadoResultado
+        justificativa_estado: str = Field(
+            description="Por que a evidência permite ou não permite avaliar os recursos."
+        )
+        recursos: list[RecursoCamadaBProposto] = Field(default_factory=list)
         confianca: float = Field(ge=0.0, le=1.0)
+
+        @model_validator(mode="after")
+        def _estado_coerente_com_recursos(self) -> CodificacaoCamadaBResultado:
+            if self.estado == "avaliado" and not self.recursos:
+                raise ValueError("estado='avaliado' exige ao menos um recurso")
+            if self.estado != "avaliado" and self.recursos:
+                raise ValueError(f"estado='{self.estado}' exige recursos vazios")
+            return self
 
     return CodificacaoCamadaBResultado
 
 
 def construir_schema_camada_c(codebook: Codebook) -> type[BaseModel]:
-    """As 4 capacidades são sempre avaliadas explicitamente (`presente: bool` cada),
-    não uma lista variável só das "presentes" — assim uma capacidade que o LLM
-    esqueceu de considerar fica visível como ausente-por-omissão, não invisível."""
+    """As capacidades são avaliadas com estado explícito e evidência primária."""
     capacidades_ids = tuple(codebook.valores_camada_c())
     CapacidadeLiteral = Literal[capacidades_ids]  # type: ignore[valid-type]
 
@@ -98,8 +120,15 @@ def construir_schema_camada_c(codebook: Codebook) -> type[BaseModel]:
         model_config = ConfigDict(extra="forbid")
 
         capacidade: CapacidadeLiteral
-        presente: bool
-        justificativa: str = Field(description="Por que presente/ausente — 1 frase.")
+        estado: EstadoAvaliacao
+        justificativa: str = Field(description="Por que este estado se aplica — 1 frase.")
+        spans_evidencia: list[SpanEvidenciaCampanha] = Field(default_factory=list)
+
+        @model_validator(mode="after")
+        def _estado_com_evidencia(self) -> CapacidadeCamadaCProposta:
+            if self.estado != "nao_avaliavel" and not self.spans_evidencia:
+                raise ValueError(f"estado='{self.estado}' exige ao menos um span de evidência")
+            return self
 
     class CodificacaoCamadaCResultado(BaseModel):
         model_config = ConfigDict(extra="forbid")
@@ -109,10 +138,13 @@ def construir_schema_camada_c(codebook: Codebook) -> type[BaseModel]:
 
         @model_validator(mode="after")
         def _todas_capacidades_avaliadas(self) -> CodificacaoCamadaCResultado:
-            recebidas = {c.capacidade for c in self.capacidades}
+            ids_recebidos = [c.capacidade for c in self.capacidades]
+            recebidas = set(ids_recebidos)
             faltando = set(capacidades_ids) - recebidas
             if faltando:
                 raise ValueError(f"capacidades não avaliadas: {sorted(faltando)}")
+            if len(ids_recebidos) != len(recebidas):
+                raise ValueError("capacidade duplicada na avaliação")
             return self
 
     return CodificacaoCamadaCResultado

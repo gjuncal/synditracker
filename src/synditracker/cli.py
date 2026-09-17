@@ -7,6 +7,8 @@ milestone correspondente (§7), nunca fingido.
 
 from __future__ import annotations
 
+import json
+import sqlite3
 import sys
 import threading
 import time
@@ -19,6 +21,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
+from synditracker.baseline import detectar_revisao_codigo
 from synditracker.baseline import gerar as gerar_baseline
 from synditracker.baseline import para_json as baseline_para_json
 
@@ -29,7 +32,11 @@ if sys.platform == "win32":
         if hasattr(_stream, "reconfigure"):
             _stream.reconfigure(encoding="utf-8")
 
-from synditracker.coding.codebook import CodebookError, load_codebook
+from synditracker.coding.codebook import (
+    CodebookError,
+    contexto_camada_a_para_prompt,
+    load_codebook,
+)
 from synditracker.db import repo
 from synditracker.db.connection import connect
 from synditracker.db.migrate import apply_migrations, pending_versions
@@ -45,7 +52,11 @@ from synditracker.jobs.runner import JobState
 from synditracker.jobs.stages import EstagioError
 from synditracker.llm.client import extract
 from synditracker.llm.router import RouterError, TierConfig, load_tiers, resolver_tier
-from synditracker.llm.schemas import ExtracaoEvento, TriagemResultado
+from synditracker.llm.schemas import (
+    ExtracaoEvento,
+    TriagemResultado,
+    construir_schema_extracao,
+)
 from synditracker.resolve.entities import seed_from_gazetteer
 from synditracker.sample import service as qa_service
 from synditracker.settings import Settings, get_settings
@@ -116,8 +127,18 @@ def init(
 
 
 @app.command()
-def baseline() -> None:
+def baseline(
+    tipo_base: str = typer.Option(
+        "base_local",
+        "--tipo-base",
+        help="Natureza declarada do banco: base_local, copia, fixture ou sintetica.",
+    ),
+) -> None:
     """Emite um snapshot sanitizado e reproduzível da base local (M0)."""
+    tipos_base = {"base_local", "copia", "fixture", "sintetica"}
+    if tipo_base not in tipos_base:
+        console.print("[red]Tipo de base inválido.[/red] Use: " + ", ".join(sorted(tipos_base)))
+        raise typer.Exit(code=2)
     settings = get_settings()
     if not settings.resolved_db_path.exists():
         console.print("[yellow]Banco ausente[/yellow] — rode `synditracker init` primeiro.")
@@ -130,10 +151,15 @@ def baseline() -> None:
                     conn,
                     db_path=settings.resolved_db_path,
                     config_paths=(
-                        settings.sources_path, settings.gazetteer_path,
-                        settings.gazetteer_descoberta_path, settings.tiers_path,
+                        settings.sources_path,
+                        settings.gazetteer_path,
+                        settings.gazetteer_descoberta_path,
+                        settings.tiers_path,
                         settings.codebook_path,
+                        *tuple(sorted(settings.prompts_dir.glob("*.jinja"))),
                     ),
+                    tipo_base=tipo_base,
+                    revisao_codigo=detectar_revisao_codigo(Path.cwd()),
                 )
             )
         )
@@ -330,7 +356,11 @@ def ingest(
     conn = connect(settings.resolved_db_path)
     try:
         resultado = stages.rodar_ingest(
-            conn, settings, tier=tier, fonte_slug=fonte, desde=desde,
+            conn,
+            settings,
+            tier=tier,
+            fonte_slug=fonte,
+            desde=desde,
             respeitar_cadencia=respeitar_cadencia,
         )
     except EstagioError as exc:
@@ -405,8 +435,8 @@ def reextract(
 @app.command()
 def sweep(
     orcamento_fetches: int = typer.Option(2000, help="Teto de fetches na execução"),
-    orcamento_llm: int = typer.Option(0, help="Reservado para M2.7 — sem uso ainda"),
-    orcamento_revisao: int = typer.Option(30, help="Reservado para M2.7 — sem uso ainda"),
+    orcamento_llm: int = typer.Option(500, help="Teto de classificações LLM da varredura"),
+    orcamento_revisao: int = typer.Option(30, help="Capacidade humana reservada"),
     k_alvos: int = typer.Option(50, help="Quantos alvos da fronteira processar"),
     dry_run: bool = typer.Option(False, help="Só seleciona e mostra os alvos, sem rede"),
 ) -> None:
@@ -418,8 +448,13 @@ def sweep(
     conn = connect(settings.resolved_db_path)
     try:
         resultado = stages.rodar_sweep(
-            conn, settings, orcamento_fetches=orcamento_fetches, orcamento_llm=orcamento_llm,
-            orcamento_revisao=orcamento_revisao, k_alvos=k_alvos, dry_run=dry_run,
+            conn,
+            settings,
+            orcamento_fetches=orcamento_fetches,
+            orcamento_llm=orcamento_llm,
+            orcamento_revisao=orcamento_revisao,
+            k_alvos=k_alvos,
+            dry_run=dry_run,
         )
     except EstagioError as exc:
         _print_estagio_error(exc)
@@ -433,6 +468,8 @@ def sweep(
     table.add_row("Alvos processados", str(resultado.alvos_processados))
     table.add_row("Fetches", str(resultado.fetches))
     table.add_row("Candidatos vistos", str(resultado.candidatos))
+    table.add_row("Aguardando fetch", str(resultado.pendentes_fetch))
+    table.add_row("Retries agendados", str(resultado.retries_agendados))
     table.add_row("Passaram Tier 0-D", str(resultado.passaram_tier0d))
     table.add_row("Documentos novos", str(resultado.novos))
     table.add_row("Duplicados", str(resultado.duplicados))
@@ -666,8 +703,10 @@ def _process_sort(limit: int | None) -> None:
             f"o alarme precisa de {stages.MIN_AMOSTRA_CANARIO} para significar algo.[/dim]"
         )
     else:
-        console.print(f"[dim]Canário de novidade: {taxa:.0%} (limiar "
-                      f"{stages.LIMIAR_CANARIO_OUTRO:.0%}) — dentro do esperado.[/dim]")
+        console.print(
+            f"[dim]Canário de novidade: {taxa:.0%} (limiar "
+            f"{stages.LIMIAR_CANARIO_OUTRO:.0%}) — dentro do esperado.[/dim]"
+        )
     if r.novidade_sem_descricao:
         console.print(
             f"[yellow]{r.novidade_sem_descricao} evento(s) em 'outro' sem "
@@ -735,8 +774,9 @@ def _print_ciclo(estado: JobState) -> None:
     for coluna in ("Etapa", "Situação", "Resultado"):
         table.add_column(coluna)
     for e in estado.etapas:
-        table.add_row(e.rotulo, _status_fmt("ok" if e.status == "concluida" else e.status),
-                      e.detalhe or "—")
+        table.add_row(
+            e.rotulo, _status_fmt("ok" if e.status == "concluida" else e.status), e.detalhe or "—"
+        )
     console.print(table)
     console.print(f"[dim]Custo do ciclo: US$ {estado.custo_usd:.4f}[/dim]")
     for aviso in estado.avisos:
@@ -817,9 +857,7 @@ def review(
 
     settings = get_settings()
     if not settings.resolved_db_path.exists():
-        console.print(
-            "[red]Banco não encontrado[/red] — rode `synditracker init` primeiro."
-        )
+        console.print("[red]Banco não encontrado[/red] — rode `synditracker init` primeiro.")
         raise typer.Exit(code=1)
 
     codificador_id = codificador or f"humano:{getpass.getuser()}"
@@ -835,6 +873,7 @@ def review(
 
     host_final = host or settings.review_host
     port_final = port or settings.review_port
+    _exigir_host_local(host_final)
     console.print(
         f"[bold green]UI de revisão em[/bold green] http://{host_final}:{port_final} "
         f"[dim](codificador: {codificador_id})[/dim]"
@@ -892,6 +931,7 @@ def start(
 
     host_final = host or settings.review_host
     port_final = port or settings.review_port
+    _exigir_host_local(host_final)
     url = f"http://{host_final}:{port_final}"
     destino = "/comecar" if primeira_vez or not settings.openrouter_api_key else "/"
 
@@ -900,6 +940,22 @@ def start(
 
     console.print(f"[bold green]SyndiTracker rodando em[/bold green] {url}{destino}")
     uvicorn.run(app_review, host=host_final, port=port_final, log_level="warning")
+
+
+def _exigir_host_local(host: str) -> None:
+    """Publicação remota precisa de autenticação, papéis e CSRF completo (M6.3)."""
+    import ipaddress
+
+    try:
+        local = host.lower() == "localhost" or ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        local = False
+    if not local:
+        console.print(
+            "[red]A UI só pode escutar em localhost.[/red] Exposição remota exige a camada "
+            "de autenticação/autorização ainda não implementada."
+        )
+        raise typer.Exit(code=2)
 
 
 @app.command()
@@ -938,13 +994,15 @@ def calibrar(
     conn = connect(settings.resolved_db_path)
     try:
         todos = repo.pares_calibracao_repertorio_versionados(conn)
-        por_escopo: dict[
-            tuple[str, str, str, str], list[repo.ParCalibracaoEscopoDB]
-        ] = defaultdict(list)
+        por_escopo: dict[tuple[str, str, str, str], list[repo.ParCalibracaoEscopoDB]] = defaultdict(
+            list
+        )
         for par in todos:
             chave = (
-                par.modelo_versao, par.prompt_versao,
-                par.schema_versao, par.codebook_versao,
+                par.modelo_versao,
+                par.prompt_versao,
+                par.schema_versao,
+                par.codebook_versao,
             )
             por_escopo[chave].append(par)
         if not por_escopo:
@@ -954,7 +1012,8 @@ def calibrar(
         modelo, prompt, schema, codebook = escopo
         pares = [
             ParCalibracao(
-                confianca=par.confianca, acertou=par.acertou,
+                confianca=par.confianca,
+                acertou=par.acertou,
                 grupo=f"evento:{par.evento_id}",
             )
             for par in pares_db
@@ -975,14 +1034,23 @@ def calibrar(
 
         cal = validacao.calibracao
         artefato_id = repo.salvar_calibracao_versionada(
-            conn, alvo=alvo, dataset_versao=validacao.dataset_versao,
-            modelo_versao=modelo, prompt_versao=prompt, schema_versao=schema,
-            codebook_versao=codebook, xs=list(cal.xs), ys=list(cal.ys),
-            n_treino=cal.n_treino, n_validacao=validacao.n_validacao,
+            conn,
+            alvo=alvo,
+            dataset_versao=validacao.dataset_versao,
+            modelo_versao=modelo,
+            prompt_versao=prompt,
+            schema_versao=schema,
+            codebook_versao=codebook,
+            xs=list(cal.xs),
+            ys=list(cal.ys),
+            n_treino=cal.n_treino,
+            n_validacao=validacao.n_validacao,
             brier_bruto=validacao.brier_bruto,
             brier_calibrado=validacao.brier_calibrado,
-            ece_bruto=validacao.ece_bruto, ece_calibrado=validacao.ece_calibrado,
-            aprovada=validacao.aprovada, criada_em=_agora(),
+            ece_bruto=validacao.ece_bruto,
+            ece_calibrado=validacao.ece_calibrado,
+            aprovada=validacao.aprovada,
+            criada_em=_agora(),
         )
         conn.commit()
         estado = "aprovada e ativada" if validacao.aprovada else "reprovada"
@@ -1022,9 +1090,14 @@ def qa_amostrar(
     try:
         conn.execute("BEGIN IMMEDIATE")
         rodada_id, populacao_n, selecionados = qa_service.criar_rodada(
-            conn, tipo=tipo, semente=semente, criada_em=_agora(),
-            criada_por="cli:qa-amostrar", fracao_alvo=fracao,
-            n_min=minimo_estrato, limite_dirigido=limite_dirigido,
+            conn,
+            tipo=tipo,
+            semente=semente,
+            criada_em=_agora(),
+            criada_por="cli:qa-amostrar",
+            fracao_alvo=fracao,
+            n_min=minimo_estrato,
+            limite_dirigido=limite_dirigido,
         )
         conn.commit()
     except Exception:
@@ -1038,22 +1111,541 @@ def qa_amostrar(
     )
 
 
+@app.command(name="benchmark")
+def benchmark_cmd(
+    candidato_id: str = typer.Option("incumbent-v4-flash", "--candidato"),
+    tarefa: str = typer.Option("tier1", help="tier1 | tier2"),
+    modo: str = typer.Option("compatibilidade", help="compatibilidade | comparacao"),
+    particao: str = typer.Option("ajuste", help="ajuste | calibracao | teste | temporal"),
+    repeticao: int = typer.Option(1, min=1),
+    max_documentos: int = typer.Option(10, min=1),
+    max_custo_usd: float = typer.Option(0.10, min=0.000001),
+    gold: Path = typer.Option(Path("gold/")),
+    executar: bool = typer.Option(
+        False,
+        "--executar",
+        help="Autoriza chamadas pagas; sem esta flag o comando apenas valida o protocolo.",
+    ),
+) -> None:
+    """Valida ou executa um lote M5 fixando corpus, modelo, upstream e orçamento."""
+    from typing import cast
+
+    from pydantic import BaseModel
+
+    from synditracker.eval.benchmark import (
+        BenchmarkError,
+        ChamadaBenchmark,
+        ModoBenchmark,
+        OrcamentoBenchmark,
+        TarefaBenchmark,
+        executar_benchmark,
+        resumir_execucao,
+    )
+    from synditracker.eval.matrix import CandidatoLLM, MatrizError, carregar_matriz
+    from synditracker.eval.protocol import Particao, ProtocoloError, carregar_corpus
+    from synditracker.llm.client import LLMResult
+    from synditracker.llm.router import Precificacao, TierAlvo
+
+    if tarefa not in {"tier1", "tier2"}:
+        raise typer.BadParameter("use tier1 ou tier2", param_hint="--tarefa")
+    if modo not in {"compatibilidade", "comparacao"}:
+        raise typer.BadParameter("use compatibilidade ou comparacao", param_hint="--modo")
+    particoes = {"ajuste", "calibracao", "teste", "temporal"}
+    if particao not in particoes:
+        raise typer.BadParameter(
+            "use ajuste, calibracao, teste ou temporal", param_hint="--particao"
+        )
+
+    settings = get_settings()
+    try:
+        matriz = carregar_matriz(settings.benchmark_llms_path)
+        candidato = matriz.candidato(candidato_id)
+        corpus = carregar_corpus(gold / "m5" / "manifesto.yaml")
+    except (MatrizError, ProtocoloError) as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+    elegiveis = [
+        item
+        for item, documento in corpus.documentos
+        if item.particao == particao and (tarefa == "tier1" or documento.tier2_esperado is not None)
+    ]
+    tabela = Table(title=f"Benchmark M5 — matriz {matriz.versao}")
+    tabela.add_column("Campo")
+    tabela.add_column("Valor")
+    tabela.add_row("Candidato", f"{candidato.id} ({candidato.papel})")
+    tabela.add_row("Modelo", candidato.modelo)
+    tabela.add_row(
+        "Endpoint / upstream",
+        f"{candidato.endpoint} / {candidato.upstream_exigido}",
+    )
+    tabela.add_row("Fallback", "desligado")
+    tabela.add_row("Tarefa / partição", f"{tarefa} / {particao}")
+    tabela.add_row("Itens elegíveis", str(len(elegiveis)))
+    tabela.add_row("Teto", f"{max_documentos} docs / US$ {max_custo_usd:.4f}")
+    tabela.add_row("Preço verificado", candidato.preco.verificado_em.isoformat())
+    console.print(tabela)
+    if not executar:
+        console.print(
+            "[dim]Dry-run concluído: nenhuma chamada de LLM foi feita. "
+            "Use --executar somente depois de revisar corpus, preço e orçamento.[/dim]"
+        )
+        return
+
+    if not settings.resolved_db_path.exists():
+        console.print("[red]Banco ausente.[/red] Rode `synditracker init` antes do benchmark.")
+        raise typer.Exit(code=1)
+    check_conn = connect(settings.resolved_db_path)
+    try:
+        pendentes = pending_versions(check_conn)
+    finally:
+        check_conn.close()
+    if pendentes:
+        console.print("[red]Migração pendente.[/red] Rode `synditracker init` antes do benchmark.")
+        raise typer.Exit(code=1)
+    api_key = {
+        "openrouter": settings.openrouter_api_key,
+        "deepseek": settings.deepseek_api_key,
+        "openai": None,
+    }[candidato.provider]
+    if not api_key:
+        console.print(f"[red]Chave ausente para {candidato.provider}.[/red]")
+        raise typer.Exit(code=1)
+
+    tiers = load_tiers(settings.tiers_path)
+    tier = resolver_tier(tiers, 1 if tarefa == "tier1" else 2)
+    codebook = load_codebook(settings.codebook_path)
+    instrumento_a = contexto_camada_a_para_prompt(codebook)
+    schema: type[BaseModel] = (
+        TriagemResultado if tarefa == "tier1" else construir_schema_extracao(codebook)
+    )
+    preco = Precificacao(
+        input_cache_miss=candidato.preco.input_cache_miss,
+        input_cache_hit=(
+            candidato.preco.input_cache_hit
+            if candidato.preco.input_cache_hit is not None
+            else candidato.preco.input_cache_miss
+        ),
+        output=candidato.preco.output,
+    )
+    alvo = TierAlvo(
+        provider=candidato.provider,
+        model=candidato.modelo,
+        mode=candidato.mode_instructor,
+        timeout_s=candidato.timeout_s,
+        max_tokens=candidato.max_tokens,
+        preco_usd_por_milhao=preco,
+    )
+
+    def _invocar(
+        evento: GoldEvento,
+        _candidato: CandidatoLLM,
+        tarefa_atual: TarefaBenchmark,
+    ) -> ChamadaBenchmark:
+        contexto: dict[str, object] = {
+            "idioma": evento.documento_idioma,
+            "titulo": evento.documento_titulo,
+            "texto": evento.documento_texto,
+        }
+        if tarefa_atual == "tier2":
+            contexto.update(instrumento_a)
+        if tarefa_atual == "tier1":
+            resultado = cast(
+                "LLMResult[BaseModel]",
+                extract(
+                    TriagemResultado,
+                    contexto,
+                    alvo,
+                    prompt_nome=tier.prompt,
+                    prompts_dir=settings.prompts_dir,
+                    api_key=api_key,
+                    max_retries=candidato.max_retries,
+                    request_options=candidato.request_options,
+                ),
+            )
+        else:
+            resultado = cast(
+                "LLMResult[BaseModel]",
+                extract(
+                    schema,
+                    contexto,
+                    alvo,
+                    prompt_nome=tier.prompt,
+                    prompts_dir=settings.prompts_dir,
+                    api_key=api_key,
+                    max_retries=candidato.max_retries,
+                    request_options=candidato.request_options,
+                ),
+            )
+        return ChamadaBenchmark(
+            dado=resultado.dado,
+            provider_upstream=resultado.provider_upstream,
+            modelo_resposta=resultado.model_resposta,
+            finish_reason=resultado.finish_reason,
+            tentativas=resultado.tentativas,
+            saida_hash=resultado.saida_hash,
+            tokens_in=resultado.tokens_in,
+            tokens_cache_read=resultado.tokens_cache_read,
+            tokens_out=resultado.tokens_out,
+            latencia_ms=resultado.latencia_ms,
+            custo_faturado_usd=resultado.custo_faturado_usd,
+        )
+
+    conn = connect(settings.resolved_db_path)
+    try:
+        resultado = executar_benchmark(
+            conn,
+            corpus=corpus,
+            matriz=matriz,
+            candidato=candidato,
+            tarefa=cast(TarefaBenchmark, tarefa),
+            modo=cast(ModoBenchmark, modo),
+            particao=cast(Particao, particao),
+            repeticao=repeticao,
+            orcamento=OrcamentoBenchmark(max_documentos, max_custo_usd),
+            prompt_path=settings.prompts_dir / tier.prompt,
+            schema=schema,
+            codebook_path=settings.codebook_path,
+            codebook_versao=codebook.versao,
+            invocar=_invocar,
+            agora=_agora,
+        )
+        resumo = resumir_execucao(conn, resultado.execucao_id)
+    except BenchmarkError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+    finally:
+        conn.close()
+    console.print(
+        f"[green]Execução #{resultado.execucao_id} concluída[/green] — "
+        f"{resultado.sucessos}/{resultado.processados} respostas válidas, "
+        f"custo US$ {resultado.custo_usd:.6f}, p95 {resumo.p95_ms or 0} ms."
+    )
+
+
+@app.command(name="benchmark-report")
+def benchmark_report_cmd(
+    execucao_id: int = typer.Argument(..., min=1),
+    comparar_com: int | None = typer.Option(None, "--comparar-com", min=1),
+    saida: Path | None = typer.Option(None, "--saida", help="Grava relatório JSON versionado."),
+) -> None:
+    """Mostra métricas armazenadas e, opcionalmente, comparação pareada."""
+    from synditracker.eval.benchmark import (
+        BenchmarkError,
+        comparar_execucoes,
+        gerar_relatorio_versionado,
+        resumir_execucao,
+    )
+
+    settings = get_settings()
+    if not settings.resolved_db_path.exists():
+        console.print("[red]Banco ausente.[/red]")
+        raise typer.Exit(code=1)
+    conn = connect(settings.resolved_db_path)
+    try:
+        resumo = resumir_execucao(conn, execucao_id)
+        comparacao = (
+            comparar_execucoes(conn, comparar_com, execucao_id)
+            if comparar_com is not None
+            else None
+        )
+        relatorio_json = (
+            gerar_relatorio_versionado(
+                conn,
+                (comparar_com, execucao_id),
+                gerado_em=_agora(),
+                comparacao=(comparar_com, execucao_id),
+            )
+            if comparar_com is not None
+            else gerar_relatorio_versionado(conn, (execucao_id,), gerado_em=_agora())
+        )
+    except BenchmarkError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+    finally:
+        conn.close()
+    tabela = Table(title=f"Benchmark #{resumo.execucao_id} — {resumo.modelo}")
+    tabela.add_column("Métrica")
+    tabela.add_column("Valor", justify="right")
+    tabela.add_row("Respostas válidas", f"{resumo.respostas_validas}/{resumo.total}")
+    for nome, valor in (
+        ("Schema válido", resumo.schema_valido),
+        ("Precisão", resumo.precisao),
+        ("Recall", resumo.recall),
+        ("F1", resumo.f1),
+        ("Brier", resumo.brier),
+        ("ECE", resumo.ece),
+        ("Macro-F1 categoria", resumo.macro_f1_categoria),
+        ("Evidência suportada", resumo.evidencia_suportada),
+    ):
+        if valor is not None:
+            tabela.add_row(nome, f"{valor:.1%}")
+    tabela.add_row("Latência p50 / p95", f"{resumo.p50_ms or 0} / {resumo.p95_ms or 0} ms")
+    tabela.add_row("Custo total", f"US$ {resumo.custo_total_usd:.6f}")
+    if resumo.custo_por_documento_usd is not None:
+        tabela.add_row("Custo/documento", f"US$ {resumo.custo_por_documento_usd:.6f}")
+    if resumo.custo_por_acerto_usd is not None:
+        tabela.add_row("Custo/acerto", f"US$ {resumo.custo_por_acerto_usd:.6f}")
+    console.print(tabela)
+    if comparacao is not None:
+        console.print(
+            f"Pareado com #{comparacao.incumbent_id}: {comparacao.vitorias_desafiante} "
+            f"vitórias, {comparacao.derrotas_desafiante} derrotas e "
+            f"{comparacao.empates} empates em {comparacao.pares} itens."
+        )
+    if saida is not None:
+        saida.parent.mkdir(parents=True, exist_ok=True)
+        saida.write_text(
+            json.dumps(relatorio_json, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        console.print(f"[green]Relatório versionado gravado em[/green] {saida}")
+
+
+@app.command(name="shadow")
+def shadow_cmd(
+    varredura_id: int = typer.Argument(..., min=1),
+    candidato_id: str = typer.Option("desafiante-glm-flash", "--candidato"),
+    max_documentos: int = typer.Option(100, min=1),
+    max_custo_usd: float = typer.Option(1.0, min=0.000001),
+    semente: int = typer.Option(5062026),
+    executar: bool = typer.Option(
+        False, "--executar", help="Autoriza chamadas pagas; o padrão é apenas validar."
+    ),
+) -> None:
+    """Espelha o Sorter de uma varredura sem alterar documentos ou eventos."""
+    from typing import cast
+
+    from pydantic import BaseModel
+
+    from synditracker.eval.benchmark import (
+        ChamadaBenchmark,
+        OrcamentoBenchmark,
+        hash_arquivo,
+        hash_schema,
+    )
+    from synditracker.eval.matrix import CandidatoLLM, MatrizError, carregar_matriz
+    from synditracker.eval.shadow import DocumentoShadow, ShadowError, executar_shadow
+    from synditracker.llm.client import LLMResult
+    from synditracker.llm.router import Precificacao, TierAlvo
+    from synditracker.sort.classifier import classificar
+    from synditracker.sort.schemas import construir_schema
+
+    settings = get_settings()
+    if not settings.resolved_db_path.exists():
+        console.print("[red]Banco ausente.[/red]")
+        raise typer.Exit(code=1)
+    try:
+        matriz = carregar_matriz(settings.benchmark_llms_path)
+        candidato = matriz.candidato(candidato_id)
+        tier4 = resolver_tier(load_tiers(settings.tiers_path), 4)
+        codebook = load_codebook(settings.codebook_path)
+    except (MatrizError, RouterError, CodebookError) as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+    conn = connect(settings.resolved_db_path)
+    try:
+        if pending_versions(conn):
+            console.print("[red]Migração pendente.[/red] Rode `synditracker init` primeiro.")
+            raise typer.Exit(code=1)
+        populacao = int(
+            conn.execute(
+                """SELECT COUNT(*) FROM documento d WHERE d.varredura_id = ?
+                   AND EXISTS (SELECT 1 FROM llm_call lc
+                               WHERE lc.documento_id = d.id AND lc.tier = 4)""",
+                (varredura_id,),
+            ).fetchone()[0]
+        )
+        console.print(
+            f"Shadow {candidato.id}: {min(populacao, max_documentos)}/{populacao} "
+            f"documentos; teto US$ {max_custo_usd:.4f}; produção permanece {tier4.model}."
+        )
+        if not executar:
+            console.print("[dim]Dry-run: nenhuma chamada foi feita.[/dim]")
+            return
+        api_key = settings.openrouter_api_key if candidato.provider == "openrouter" else None
+        if not api_key:
+            console.print(f"[red]Chave ausente para {candidato.provider}.[/red]")
+            raise typer.Exit(code=1)
+        preco = Precificacao(
+            input_cache_miss=candidato.preco.input_cache_miss,
+            input_cache_hit=candidato.preco.input_cache_hit
+            if candidato.preco.input_cache_hit is not None
+            else candidato.preco.input_cache_miss,
+            output=candidato.preco.output,
+        )
+        alvo = TierAlvo(
+            provider=candidato.provider,
+            model=candidato.modelo,
+            mode=candidato.mode_instructor,
+            timeout_s=candidato.timeout_s,
+            max_tokens=candidato.max_tokens,
+            preco_usd_por_milhao=preco,
+        )
+        schema = construir_schema(codebook)
+
+        def _invocar(doc: DocumentoShadow, cand: CandidatoLLM) -> ChamadaBenchmark:
+            resposta = cast(
+                "LLMResult[BaseModel]",
+                classificar(
+                    codebook=codebook,
+                    idioma=doc.idioma,
+                    titulo=doc.titulo,
+                    texto=doc.texto,
+                    alvo=alvo,
+                    prompt_nome=tier4.prompt,
+                    prompts_dir=settings.prompts_dir,
+                    api_key=api_key,
+                    max_retries=cand.max_retries,
+                    request_options=cand.request_options,
+                ),
+            )
+            return ChamadaBenchmark(
+                dado=resposta.dado,
+                provider_upstream=resposta.provider_upstream,
+                modelo_resposta=resposta.model_resposta,
+                finish_reason=resposta.finish_reason,
+                tentativas=resposta.tentativas,
+                saida_hash=resposta.saida_hash,
+                tokens_in=resposta.tokens_in,
+                tokens_cache_read=resposta.tokens_cache_read,
+                tokens_out=resposta.tokens_out,
+                latencia_ms=resposta.latencia_ms,
+                custo_faturado_usd=resposta.custo_faturado_usd,
+            )
+
+        resultado = executar_shadow(
+            conn,
+            varredura_id=varredura_id,
+            matriz=matriz,
+            candidato=candidato,
+            modelo_producao=tier4.model,
+            orcamento=OrcamentoBenchmark(max_documentos, max_custo_usd),
+            semente=semente,
+            prompt_hash=hash_arquivo(settings.prompts_dir / tier4.prompt),
+            schema_hash=hash_schema(schema),
+            codebook_hash=hash_arquivo(settings.codebook_path),
+            invocar=_invocar,
+            agora=_agora,
+        )
+    except ShadowError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+    finally:
+        conn.close()
+    console.print(
+        f"[green]Shadow #{resultado.execucao_id} concluído[/green] — "
+        f"{resultado.sucessos} válidas, {resultado.falhas} falhas, "
+        f"{resultado.divergencias} divergências; US$ {resultado.custo_usd:.6f}."
+    )
+
+
+@app.command(name="shadow-review")
+def shadow_review_cmd(
+    resposta_id: int = typer.Argument(..., min=1),
+    revisor: str = typer.Option(..., "--revisor"),
+    veredito: str = typer.Option(..., "--veredito"),
+    nota: str | None = typer.Option(None, "--nota"),
+) -> None:
+    """Registra um julgamento humano versionado de uma saída shadow."""
+    from synditracker.eval.shadow import registrar_revisao
+
+    validos = {
+        "producao",
+        "desafiante",
+        "ambos_corretos",
+        "ambos_incorretos",
+        "inconclusivo",
+    }
+    if veredito not in validos:
+        raise typer.BadParameter(
+            "use producao, desafiante, ambos_corretos, ambos_incorretos ou inconclusivo",
+            param_hint="--veredito",
+        )
+    settings = get_settings()
+    conn = connect(settings.resolved_db_path)
+    try:
+        revisao_id = registrar_revisao(
+            conn,
+            resposta_id,
+            revisor=revisor,
+            veredito=veredito,
+            nota=nota,
+            criado_em=_agora(),
+        )
+    except sqlite3.IntegrityError as exc:
+        console.print(f"[red]Revisão inválida: {exc}[/red]")
+        raise typer.Exit(code=1) from exc
+    finally:
+        conn.close()
+    console.print(f"[green]Revisão shadow #{revisao_id} registrada.[/green]")
+
+
+@app.command(name="promotion-gate")
+def promotion_gate_cmd(
+    candidato_id: str = typer.Option("desafiante-glm-flash", "--candidato"),
+    incumbent: str = typer.Option(..., "--incumbent", help="IDs separados por vírgula."),
+    desafiante: str = typer.Option(..., "--desafiante", help="IDs separados por vírgula."),
+) -> None:
+    """Avalia o gate congelado; nunca troca o modelo automaticamente."""
+    from synditracker.eval.gate import GateError, avaliar_promocao
+    from synditracker.eval.routing import PoliticaError, carregar_politica
+
+    def _ids(valor: str) -> tuple[int, ...]:
+        try:
+            ids = tuple(int(item.strip()) for item in valor.split(",") if item.strip())
+        except ValueError as exc:
+            raise typer.BadParameter("use IDs inteiros separados por vírgula") from exc
+        if not ids or any(item < 1 for item in ids):
+            raise typer.BadParameter("use IDs positivos separados por vírgula")
+        return ids
+
+    settings = get_settings()
+    conn = connect(settings.resolved_db_path)
+    try:
+        politica = carregar_politica(settings.promocao_llms_path)
+        decisao = avaliar_promocao(
+            conn,
+            politica=politica,
+            candidato_id=candidato_id,
+            execucoes_incumbent=_ids(incumbent),
+            execucoes_desafiante=_ids(desafiante),
+            criado_em=_agora(),
+        )
+    except (PoliticaError, GateError) as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+    finally:
+        conn.close()
+    console.print(f"Gate #{decisao.decisao_id}: [bold]{decisao.resultado}[/bold]")
+    for criterio in decisao.criterios:
+        console.print(f"  {'✓' if criterio.passou else '×'} {criterio.nome}: {criterio.valor}")
+
+
 @app.command(name="eval")
 def eval_cmd(
     gold: Path = typer.Option(Path("gold/")),
-    stage: str = typer.Option("tier1", help="tier1 | tier2"),
+    stage: str = typer.Option("tier1", help="corpus | tier1 | tier2"),
     concorrencia: int | None = typer.Option(
         None, help="Chamadas simultâneas; default: SYNDITRACKER_CONCORRENCIA_LLM."
     ),
 ) -> None:
-    """Compara o pipeline contra o gold standard (IMPLEMENTATION_PLAN.md §7 M0/M4).
+    """Audita o corpus M5 ou compara o pipeline contra o gold legado.
 
+    `--stage corpus` não usa rede: valida partições, grupos, proveniência e os pisos do
+    piloto M5.
     `--stage tier2` mede o que o CLAUDE.md manda medir e não presumir: aderência a
     schema JSON e acerto de categoria do modelo barato.
     """
-    if stage not in {"tier1", "tier2"}:
-        console.print(f"[yellow]`eval --stage {stage}` não existe[/yellow] — use tier1 ou tier2.")
+    if stage not in {"corpus", "tier1", "tier2"}:
+        console.print(
+            f"[yellow]`eval --stage {stage}` não existe[/yellow] — use corpus, tier1 ou tier2."
+        )
         raise typer.Exit(code=1)
+
+    if stage == "corpus":
+        _auditar_corpus_m5(gold / "m5" / "manifesto.yaml")
+        return
 
     eventos = carregar_gold(gold)
     if not eventos:
@@ -1102,14 +1694,57 @@ def _eval_tier1(
         return resultado.dado.e_acao_sindical
 
     relatorio = avaliar_tier1(eventos, _classificar, concorrencia=grau)
+    tabela = Table(title=f"Tier 1 vs. gold ({relatorio.total} documentos)")
+    tabela.add_column("Métrica")
+    tabela.add_column("Valor", justify="right")
+    tabela.add_row(
+        "TP / FP / TN / FN",
+        f"{relatorio.tp} / {relatorio.fp} / {relatorio.tn} / {relatorio.fn}",
+    )
+    tabela.add_row("Abstenções", str(relatorio.abstencoes))
+    if relatorio.precisao is not None:
+        tabela.add_row("Precisão", f"{relatorio.precisao:.1%}")
     if relatorio.recall is not None:
-        console.print(
-            f"Tier 1 vs. gold: {relatorio.corretos}/{relatorio.total} corretos "
-            f"(recall={relatorio.recall:.1%})"
-        )
+        tabela.add_row("Recall operacional", f"{relatorio.recall:.1%}")
+    if relatorio.f1 is not None:
+        tabela.add_row("F1", f"{relatorio.f1:.1%}")
+    if relatorio.acuracia is not None:
+        tabela.add_row("Acurácia operacional", f"{relatorio.acuracia:.1%}")
+    if relatorio.cobertura is not None:
+        tabela.add_row("Cobertura de respostas", f"{relatorio.cobertura:.1%}")
+    console.print(tabela)
     if relatorio.discordancias:
         console.print(f"[yellow]Discordou do gold:[/yellow] {', '.join(relatorio.discordancias)}")
     _imprimir_erros(relatorio.erros)
+
+
+def _auditar_corpus_m5(manifesto_path: Path) -> None:
+    """Valida o protocolo M5 sem rede e sem promover o gold legado silenciosamente."""
+    from synditracker.eval.protocol import ProtocoloError, auditar_corpus, carregar_corpus
+
+    try:
+        corpus = carregar_corpus(manifesto_path)
+    except ProtocoloError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+    auditoria = auditar_corpus(corpus)
+    tabela = Table(title=f"Corpus M5 — {corpus.manifesto.nome} {corpus.manifesto.versao}")
+    tabela.add_column("Indicador")
+    tabela.add_column("Valor", justify="right")
+    tabela.add_row("Documentos", str(auditoria.total))
+    tabela.add_row("Positivos / negativos", f"{auditoria.positivos} / {auditoria.negativos}")
+    tabela.add_row("Idiomas", str(len(auditoria.idiomas)))
+    tabela.add_row("Rótulos humanos/adjudicados", str(auditoria.rotulos_humanos_ou_adjudicados))
+    tabela.add_row("Texto bruto do pipeline", str(auditoria.texto_bruto_pipeline))
+    tabela.add_row("Hash do manifesto + corpus", corpus.manifesto_hash[:16])
+    console.print(tabela)
+    if auditoria.pendencias_piloto:
+        console.print("[yellow]Corpus ainda não passou o gate do piloto:[/yellow]")
+        for pendencia in auditoria.pendencias_piloto:
+            console.print(f"  - {pendencia}")
+    else:
+        console.print("[green]Corpus passou os pisos estruturais do piloto M5.[/green]")
 
 
 def _eval_tier2(
@@ -1122,10 +1757,15 @@ def _eval_tier2(
         console.print("[yellow]Nenhum evento do gold tem `tier2_esperado`.[/yellow]")
         raise typer.Exit(code=1)
 
+    codebook = load_codebook(settings.codebook_path)
+    schema = construir_schema_extracao(codebook)
+    instrumento_a = contexto_camada_a_para_prompt(codebook)
+
     def _extrair(evento: GoldEvento) -> ExtracaoEvento:
         resultado = extract(
-            ExtracaoEvento,
+            schema,
             {
+                **instrumento_a,
                 "idioma": evento.documento_idioma,
                 "titulo": evento.documento_titulo,
                 "texto": evento.documento_texto,

@@ -24,6 +24,7 @@ def _campanha_contexto(conn: sqlite3.Connection, campanha_id: int) -> dict[str, 
         "campanha": campanha,
         "eventos": repo.eventos_de_campanha(conn, campanha_id),
         "camada_c": repo.codificacoes_de_campanha(conn, campanha_id, camada="C"),
+        "avaliacoes_c": repo.avaliacoes_pra(conn, campanha_id=campanha_id, camada="C"),
     }
 
 

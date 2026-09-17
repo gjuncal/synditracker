@@ -19,6 +19,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
 from synditracker.coding import agreement
 from synditracker.coding.codebook import Codebook
 from synditracker.db import repo
+from synditracker.discover import bandit_gate, candidates
 from synditracker.review.deps import agora, get_conn, get_templates
 from synditracker.review.painel import metrics
 from synditracker.review.painel.charts import (
@@ -41,6 +42,86 @@ from synditracker.sample.qa import (
 from synditracker.sort.calibration import ece
 
 router = APIRouter(prefix="/painel")
+
+
+@router.get("/descoberta", response_class=HTMLResponse)
+def descoberta(request: Request, conn: sqlite3.Connection = Depends(get_conn)) -> HTMLResponse:
+    varreduras = [
+        dict(row)
+        for row in conn.execute(
+            """SELECT v.id, v.iniciada_em, v.status, v.estado_metricas,
+                      COALESCE(f.candidatos_unicos, 0) AS candidatos_unicos,
+                      COALESCE(f.aguardando_fetch, 0) AS aguardando_fetch,
+                      COALESCE(f.aguardando_classificacao, 0) AS aguardando_classificacao,
+                      COALESCE(f.classificados, 0) AS classificados,
+                      COALESCE(f.rejeitados_tier0, 0) AS rejeitados_tier0,
+                      COALESCE(f.rejeitados_llm, 0) AS rejeitados_llm,
+                      COALESCE(f.rejeitados_fetch, 0) AS rejeitados_fetch,
+                      COALESCE(f.expirados, 0) AS expirados,
+                      COALESCE(f.duplicados, 0) AS duplicados
+               FROM varredura v LEFT JOIN v_funil_candidatos_varredura f
+                 ON f.varredura_id = v.id
+               ORDER BY v.id DESC LIMIT 20"""
+        )
+    ]
+    cobertura = [
+        dict(row)
+        for row in conn.execute(
+            """SELECT * FROM v_cobertura_descoberta
+               ORDER BY varredura_id DESC, candidatos DESC LIMIT 100"""
+        )
+    ]
+    orcamentos = [
+        dict(row)
+        for row in conn.execute(
+            """SELECT * FROM orcamento_descoberta
+               WHERE varredura_id = (SELECT MAX(id) FROM varredura)
+               ORDER BY dimensao"""
+        )
+    ]
+    return get_templates(request).TemplateResponse(
+        request,
+        "painel/descoberta.html",
+        {
+            "varreduras": varreduras,
+            "cobertura": cobertura,
+            "orcamentos": orcamentos,
+            "fila_auditoria": candidates.fila_auditoria(conn),
+            "estimativa_rejeicoes": candidates.estimar_rejeicoes(conn),
+            "gate_bandit": bandit_gate.avaliar(conn),
+        },
+    )
+
+
+@router.post("/descoberta/amostrar")
+def descoberta_amostrar(conn: sqlite3.Connection = Depends(get_conn)) -> RedirectResponse:
+    instante = agora()
+    candidates.sortear_auditoria(
+        conn,
+        por_estrato=5,
+        semente=int(datetime.fromisoformat(instante).timestamp()),
+        agora=instante,
+    )
+    return RedirectResponse(url="/painel/descoberta", status_code=303)
+
+
+@router.post("/descoberta/auditar/{auditoria_id}")
+def descoberta_auditar(
+    request: Request,
+    auditoria_id: int,
+    resultado: str = Form(...),
+    nota: str = Form(""),
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> RedirectResponse:
+    candidates.julgar_auditoria(
+        conn,
+        auditoria_id,
+        resultado=resultado,
+        revisado_em=agora(),
+        revisor_id=request.app.state.codificador_id,
+        nota=nota.strip() or None,
+    )
+    return RedirectResponse(url="/painel/descoberta", status_code=303)
 
 
 def _relatorio_qa(
@@ -129,8 +210,9 @@ def pulso(request: Request, conn: sqlite3.Connection = Depends(get_conn)) -> HTM
             ItemEmpilhado(
                 rotulo=rotulos.get(r.repertorio, r.repertorio),
                 segmentos=(
-                    Segmento("ratificado por humano", r.humano),
-                    Segmento("proposto por máquina", r.maquina),
+                    Segmento("categoria humana", r.humano),
+                    Segmento("categoria de máquina", r.maquina),
+                    Segmento("origem legada/desconhecida", r.legado),
                 ),
             )
             for r in repertorios
@@ -331,9 +413,18 @@ def exportar_eventos_csv(conn: sqlite3.Connection = Depends(get_conn)) -> Stream
 
     buffer = io.StringIO()
     buffer.write(
-        f"# proveniencia: {rodape.ratificados_humano} ratificados, "
-        f"{rodape.propostos_maquina} propostos, {rodape.novidade} novidade, "
-        f"{rodape.incerto} incerto, {rodape.legado} legado/desconhecido — total {rodape.total}\n"
+        f"# proveniencia: {rodape.origem_humana} humana, "
+        f"{rodape.origem_maquina} maquina, {rodape.origem_legada} "
+        f"legado/desconhecido — total {rodape.total}\n"
+    )
+    buffer.write(
+        f"# status_verificacao: {rodape.status_propostos} propostos, "
+        f"{rodape.status_ratificados} ratificados, "
+        f"{rodape.status_rejeitados} rejeitados\n"
+    )
+    buffer.write(
+        f"# rota_revisao: {rodape.rota_novidade} novidade, "
+        f"{rodape.rota_incerto} incerto\n"
     )
     buffer.write(
         f"# taxa_erro_medida: "
@@ -368,11 +459,18 @@ def exportar_eventos_json(conn: sqlite3.Connection = Depends(get_conn)) -> Strea
         "metadados": {
             "proveniencia": {
                 "total": rodape.total,
-                "ratificados_humano": rodape.ratificados_humano,
-                "propostos_maquina": rodape.propostos_maquina,
-                "novidade": rodape.novidade,
-                "incerto": rodape.incerto,
-                "legado": rodape.legado,
+                "humana": rodape.origem_humana,
+                "maquina": rodape.origem_maquina,
+                "legado": rodape.origem_legada,
+            },
+            "status_verificacao": {
+                "propostos": rodape.status_propostos,
+                "ratificados": rodape.status_ratificados,
+                "rejeitados": rodape.status_rejeitados,
+            },
+            "rota_revisao": {
+                "novidade": rodape.rota_novidade,
+                "incerto": rodape.rota_incerto,
             },
             "taxa_erro_medida": rodape.taxa_erro_medida,
             "n_amostra_qa": rodape.n_amostra_qa,

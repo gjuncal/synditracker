@@ -20,9 +20,10 @@ Formato de cada `gold/eventos/*.json`:
   "notas_verificacao": "corroboração, ambiguidade de categoria, o que motivou a decisão"
 }
 
-O gold do M0 é só de eventos REAIS (positivos) — "codifique 30 eventos à mão". Sem
-exemplos negativos, a métrica de Tier 1 que dá para calcular é recall (dos eventos reais,
-quantos o pipeline teria mantido vivos), não precisão.
+O gold legado do M0 é só de eventos REAIS (positivos) — "codifique 30 eventos à mão".
+Sem exemplos negativos ele só permite estimar recall. O corpus M5 é carregado por
+`eval.protocol` e acrescenta negativos, partições e grupos dependentes sem alterar esta
+referência histórica.
 """
 
 from __future__ import annotations
@@ -74,13 +75,60 @@ def carregar_gold(gold_dir: Path) -> list[GoldEvento]:
 
 @dataclass(frozen=True)
 class RelatorioTier1:
+    """Matriz binária com abstenções operacionais fora da matriz.
+
+    `corretos / total` é acurácia operacional, não recall. O nome antigo só parecia
+    correto enquanto o gold continha exclusivamente positivos. Falhas de chamada são
+    abstenções: não viram TN e, quando o caso é positivo, entram no denominador do
+    recall operacional para que timeout/schema inválido não inflem a qualidade.
+    """
+
     total: int
     corretos: int
+    tp: int
+    fp: int
+    tn: int
+    fn: int
+    abstencoes_positivas: int
+    abstencoes_negativas: int
     discordancias: tuple[str, ...]  # o modelo classificou diferente do gold
     erros: tuple[tuple[str, str], ...] = ()  # (id, mensagem) — a chamada nem completou
 
     @property
+    def respondidos(self) -> int:
+        return self.tp + self.fp + self.tn + self.fn
+
+    @property
+    def abstencoes(self) -> int:
+        return self.abstencoes_positivas + self.abstencoes_negativas
+
+    @property
+    def cobertura(self) -> float | None:
+        return (self.respondidos / self.total) if self.total else None
+
+    @property
+    def precisao(self) -> float | None:
+        denominador = self.tp + self.fp
+        return (self.tp / denominador) if denominador else None
+
+    @property
     def recall(self) -> float | None:
+        """Recall operacional: positivos abstidos permanecem no denominador."""
+        denominador = self.tp + self.fn + self.abstencoes_positivas
+        return (self.tp / denominador) if denominador else None
+
+    @property
+    def recall_respostas_validas(self) -> float | None:
+        denominador = self.tp + self.fn
+        return (self.tp / denominador) if denominador else None
+
+    @property
+    def f1(self) -> float | None:
+        denominador = 2 * self.tp + self.fp + self.fn + self.abstencoes_positivas
+        return (2 * self.tp / denominador) if denominador else None
+
+    @property
+    def acuracia(self) -> float | None:
         return (self.corretos / self.total) if self.total else None
 
     @property
@@ -114,17 +162,34 @@ def avaliar_tier1(
     respostas = chamar_em_paralelo(gold, classificar, grau=concorrencia)
     discordancias: list[str] = []
     erros: list[tuple[str, str]] = []
-    corretos = 0
+    tp = fp = tn = fn = 0
+    abstencoes_positivas = abstencoes_negativas = 0
     for evento, (previsto, erro) in zip(gold, respostas, strict=True):
         if erro is not None:
             erros.append((evento.id, str(erro)[:160]))
-        elif previsto == evento.tier1_esperado:
-            corretos += 1
-        else:
+            if evento.tier1_esperado:
+                abstencoes_positivas += 1
+            else:
+                abstencoes_negativas += 1
+        elif previsto and evento.tier1_esperado:
+            tp += 1
+        elif previsto and not evento.tier1_esperado:
+            fp += 1
             discordancias.append(evento.id)
+        elif not previsto and evento.tier1_esperado:
+            fn += 1
+            discordancias.append(evento.id)
+        else:
+            tn += 1
     return RelatorioTier1(
         total=len(gold),
-        corretos=corretos,
+        corretos=tp + tn,
+        tp=tp,
+        fp=fp,
+        tn=tn,
+        fn=fn,
+        abstencoes_positivas=abstencoes_positivas,
+        abstencoes_negativas=abstencoes_negativas,
         discordancias=tuple(discordancias),
         erros=tuple(erros),
     )

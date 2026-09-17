@@ -1,9 +1,92 @@
 {% extends "base.html" %}
 {% block title %}Explorar {{ entidade }}{% endblock %}
 {% block content %}
-  <div class="page-head"><div><h1>Explorar {{ entidade }}</h1><p>Visão somente leitura. <a href="/explorar">Ver ações/eventos</a> · <a href="/explorar/campanhas">Campanhas</a> · <a href="/explorar/documentos">Documentos</a> · <a href="/explorar/fontes">Fontes</a></p></div></div>
-  {% if entidade == 'campanhas' %}<div class="table-wrap"><table><thead><tr><th>Campanha</th><th>Status</th><th>Países</th><th>Alvo</th><th>Coordenação</th><th>Ações</th></tr></thead><tbody>{% for c in linhas %}<tr><td><a href="/explorar/campanhas/{{ c.id }}">{{ c.nome }}</a></td><td>{{ c.status_verificacao }}</td><td>{{ c.paises or '—' }}</td><td>{{ c.alvo or '—' }}</td><td>{{ c.coordenador or '—' }}</td><td>{{ c.n_eventos }}</td></tr>{% endfor %}</tbody></table></div>
-  {% elif entidade == 'documentos' %}<div class="table-wrap"><table><thead><tr><th>Documento</th><th>Fonte</th><th>Idioma</th><th>Publicado</th><th>Ação</th><th>Origem</th></tr></thead><tbody>{% for d in linhas %}<tr><td><a href="/explorar/documentos/{{ d.id }}">{{ d.titulo or '(sem título)' }}</a></td><td>{{ d.fonte }}</td><td>{{ d.idioma or '—' }}</td><td>{{ d.data_pub or 'desconhecida' }}</td><td>{% if d.evento_id %}<a href="/explorar/eventos/{{ d.evento_id }}">#{{ d.evento_id }}</a>{% else %}—{% endif %}</td><td>{{ d.origem_coleta }}</td></tr>{% endfor %}</tbody></table></div>
-  {% else %}<div class="table-wrap"><table><thead><tr><th>Fonte</th><th>Editora</th><th>Idioma</th><th>Ativa</th><th>Documentos</th><th>Tier 0</th><th>Eventos</th></tr></thead><tbody>{% for f in linhas %}<tr><td>{{ f.slug }}</td><td>{{ f.publisher }}</td><td>{{ f.idioma }}</td><td>{{ 'sim' if f.ativa else 'não' }}</td><td>{{ f.documentos }}</td><td>{{ f.tier0_aprovados }}</td><td>{{ f.eventos }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
-  {% if not linhas %}<div class="card"><p class="empty-note">Nenhum registro armazenado nesta visão.</p></div>{% endif %}
+  <div class="page-head">
+    <div>
+      <h1>Explorar {{ entidade }}</h1>
+      <p>
+        {{ total }} registro(s), em visão somente leitura.
+        <a href="{{ filtros.url('/explorar', pagina=1) }}">Ações</a> ·
+        <a href="{{ filtros.url('/explorar/campanhas', pagina=1) }}">Campanhas</a> ·
+        <a href="{{ filtros.url('/explorar/documentos', pagina=1) }}">Documentos</a> ·
+        <a href="{{ filtros.url('/explorar/fontes', pagina=1) }}">Fontes</a>
+      </p>
+    </div>
+    <form method="get">
+      {% for nome, valor in filtros.parametros('por_pagina', 'pagina') %}
+        <input type="hidden" name="{{ nome }}" value="{{ valor }}" />
+      {% endfor %}
+      <label for="por_pagina">Por página</label>
+      <select id="por_pagina" name="por_pagina">
+        {% for quantidade in [10, 25, 50, 100] %}
+          <option value="{{ quantidade }}" {{ 'selected' if filtros.por_pagina == quantidade }}>{{ quantidade }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit">Aplicar</button>
+    </form>
+  </div>
+  {% if filtros.relacionadas == 'sim' %}
+    <p class="empty-note">
+      Somente registros relacionados ao recorte de ações selecionado.
+      <a href="{{ filtros.url('/explorar/' ~ entidade, relacionadas=none, pagina=1) }}">Mostrar o acervo inteiro</a>.
+    </p>
+  {% endif %}
+
+  {% if entidade == 'campanhas' %}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">Campanha</th><th scope="col">Status</th><th scope="col">Países</th><th scope="col">Alvo</th><th scope="col">Coordenação</th><th scope="col">Ações</th></tr></thead>
+        <tbody>
+          {% for c in linhas %}
+            <tr>
+              <td><a href="{{ filtros.url('/explorar/campanhas/' ~ c.id, voltar=filtros.url('/explorar/campanhas')) }}">{{ c.nome }}</a></td>
+              <td>{{ c.status_verificacao }}</td><td>{{ c.paises or '—' }}</td>
+              <td>{{ c.alvo or '—' }}</td><td>{{ c.coordenador or '—' }}</td><td>{{ c.n_eventos }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% elif entidade == 'documentos' %}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">Documento</th><th scope="col">Fonte</th><th scope="col">Idioma</th><th scope="col">Publicado</th><th scope="col">Ação</th><th scope="col">Origem</th></tr></thead>
+        <tbody>
+          {% for d in linhas %}
+            <tr>
+              <td><a href="{{ filtros.url('/explorar/documentos/' ~ d.id, voltar=filtros.url('/explorar/documentos')) }}">{{ d.titulo or '(sem título)' }}</a></td>
+              <td>{{ d.fonte }}</td><td>{{ d.idioma or '—' }}</td><td>{{ d.data_pub or 'desconhecida' }}</td>
+              <td>{% if d.evento_id %}<a href="{{ filtros.url('/explorar/eventos/' ~ d.evento_id, voltar=filtros.url('/explorar/documentos')) }}">#{{ d.evento_id }}</a>{% else %}—{% endif %}</td>
+              <td>{{ d.origem_coleta }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">Fonte</th><th scope="col">Editora</th><th scope="col">Idioma</th><th scope="col">Ativa</th><th scope="col">Documentos</th><th scope="col">Tier 0</th><th scope="col">Eventos</th></tr></thead>
+        <tbody>
+          {% for f in linhas %}
+            <tr>
+              <td>{{ f.slug }}</td><td>{{ f.publisher }}</td><td>{{ f.idioma }}</td>
+              <td>{{ 'sim' if f.ativa else 'não' }}</td><td>{{ f.documentos }}</td>
+              <td>{{ f.tier0_aprovados }}</td><td>{{ f.eventos }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% endif %}
+  {% if not linhas %}
+    <div class="card"><p class="empty-note">Nenhum registro armazenado nesta visão.</p></div>
+  {% endif %}
+  {% if paginas > 1 %}
+    <nav class="pagination" aria-label="Paginação">
+      {% if filtros.pagina > 1 %}<a href="{{ filtros.url('/explorar/' ~ entidade, pagina=filtros.pagina - 1) }}">← anterior</a>{% endif %}
+      <span>Página {{ filtros.pagina }} de {{ paginas }}</span>
+      {% if filtros.pagina < paginas %}<a href="{{ filtros.url('/explorar/' ~ entidade, pagina=filtros.pagina + 1) }}">próxima →</a>{% endif %}
+    </nav>
+  {% endif %}
 {% endblock %}

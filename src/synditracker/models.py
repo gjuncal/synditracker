@@ -13,6 +13,15 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
 
 Nivel = Literal["internacional", "regional", "nacional", "local"]
+TipoOrganizacao = Literal[
+    "sindicato",
+    "federacao_confederacao",
+    "central_sindical",
+    "rede_alianca",
+    "ong_movimento",
+    "organizacao_apoio",
+    "outro",
+]
 
 
 class PlanoDeColeta(BaseModel):

@@ -99,11 +99,19 @@ def test_prefixo_do_prompt_e_byte_identico_entre_documentos_diferentes() -> None
 
     prompt_a = renderizar(
         settings.prompts_dir, "sorter.jinja",
-        {"categorias": categorias, "idioma": "pt", "titulo": "Título A", "texto": "Texto A"},
+        {
+            "categorias": categorias,
+            "regras_desambiguacao": codebook.regras_desambiguacao,
+            "idioma": "pt", "titulo": "Título A", "texto": "Texto A",
+        },
     )
     prompt_b = renderizar(
         settings.prompts_dir, "sorter.jinja",
-        {"categorias": categorias, "idioma": "en", "titulo": "Title B", "texto": "Text B " * 50},
+        {
+            "categorias": categorias,
+            "regras_desambiguacao": codebook.regras_desambiguacao,
+            "idioma": "en", "titulo": "Title B", "texto": "Text B " * 50,
+        },
     )
 
     prefixo_a = prompt_a.split("Idioma declarado")[0]
@@ -116,3 +124,4 @@ def test_categorias_preserva_ordem_do_codebook() -> None:
     codebook = load_codebook(settings.codebook_path)
     categorias = categorias_para_prompt(codebook)
     assert [c["id"] for c in categorias] == [item.id for item in codebook.camada_a]
+    assert categorias[0]["exemplos_positivos"]

@@ -23,7 +23,23 @@ backoff no alvo. Uma cascata que engolisse o 429 quebraria a regra do PRECOLETA.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from synditracker.discover.gdelt import ProvedorBusca, ResultadoBusca
+
+
+@dataclass(frozen=True)
+class TentativaProvedor:
+    """Resultado sanitizado de uma tentativa da consulta corrente.
+
+    O texto de erro do provedor não entra aqui: ele pode carregar detalhes de rede que
+    não pertencem à telemetria persistida. O status já distingue resposta, limite de
+    taxa e falha técnica.
+    """
+
+    provedor: str
+    status: str
+    suspenso_apos: bool
 
 
 class ProvedorEmCascata:
@@ -39,6 +55,8 @@ class ProvedorEmCascata:
         self._suspensos: set[str] = set()
         self.tentativas_por_provedor: dict[str, int] = {}
         self.sucessos_por_provedor: dict[str, int] = {}
+        self.ultimas_tentativas: tuple[TentativaProvedor, ...] = ()
+        self.ultimo_provedor_respondente: str | None = None
 
     @property
     def nome(self) -> str:
@@ -59,6 +77,9 @@ class ProvedorEmCascata:
         timespan: str = "7d",
     ) -> ResultadoBusca:
         primeiro: ResultadoBusca | None = None
+        tentativas: list[TentativaProvedor] = []
+        self.ultimas_tentativas = ()
+        self.ultimo_provedor_respondente = None
         disponiveis = [p for p in self._provedores if p.nome not in self._suspensos]
         # Todos suspensos: ainda assim tenta o primeiro da lista original, para que a
         # varredura devolva um 429 honesto em vez de um erro inventado por nós.
@@ -75,10 +96,24 @@ class ProvedorEmCascata:
                 self.sucessos_por_provedor[provedor.nome] = (
                     self.sucessos_por_provedor.get(provedor.nome, 0) + 1
                 )
+                tentativas.append(
+                    TentativaProvedor(
+                        provedor=provedor.nome, status=resultado.status, suspenso_apos=False
+                    )
+                )
+                self.ultimas_tentativas = tuple(tentativas)
+                self.ultimo_provedor_respondente = provedor.nome
                 return resultado
+            suspenso = resultado.status == "429"
             if resultado.status == "429":
                 self._suspensos.add(provedor.nome)
+            tentativas.append(
+                TentativaProvedor(
+                    provedor=provedor.nome, status=resultado.status, suspenso_apos=suspenso
+                )
+            )
         assert primeiro is not None
+        self.ultimas_tentativas = tuple(tentativas)
         return primeiro
 
     def close(self) -> None:

@@ -44,15 +44,20 @@ sindicatos_atores:
   - termo: "UNI Global Union"
     aliases: ["UNI Global", "UNI Global Union"]
     nivel: internacional
+    tipo: federacao_confederacao
   - termo: "Make Amazon Pay"
     nivel: internacional
+    tipo: rede_alianca
   - termo: "Amazon Global Union Alliance"
     nivel: internacional
+    tipo: rede_alianca
   - termo: "Amazon Workers International"
     aliases: ["AWI"]
     nivel: internacional
+    tipo: rede_alianca
   - termo: "Progressive International"
     nivel: internacional
+    tipo: organizacao_apoio
   - termo: "ver.di"
     aliases: ["verdi"]
     nivel: nacional

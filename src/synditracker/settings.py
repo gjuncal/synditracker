@@ -89,6 +89,14 @@ class Settings(BaseSettings):
         return self.config_dir / "tiers.yaml"
 
     @property
+    def benchmark_llms_path(self) -> Path:
+        return self.config_dir / "benchmark_llms.yaml"
+
+    @property
+    def promocao_llms_path(self) -> Path:
+        return self.config_dir / "promocao_llms.yaml"
+
+    @property
     def prompts_dir(self) -> Path:
         return self.config_dir / "prompts"
 

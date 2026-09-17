@@ -37,7 +37,11 @@ from synditracker.campaign.link import (
 from synditracker.cluster.embeddings import GeradorEmbeddings
 from synditracker.cluster.events import propor_vinculo
 from synditracker.cluster.store import NumpyVectorStore
-from synditracker.coding.codebook import CodebookError, load_codebook
+from synditracker.coding.codebook import (
+    CodebookError,
+    contexto_camada_a_para_prompt,
+    load_codebook,
+)
 from synditracker.coding.pra_classifier import (
     ResultadoCamadaBProtocol,
     ResultadoCamadaCProtocol,
@@ -48,6 +52,9 @@ from synditracker.coding.pra_classifier import (
 )
 from synditracker.concorrencia import chamar_em_paralelo, lotes
 from synditracker.db import repo
+from synditracker.db.connection import transacao
+from synditracker.discover import budget as discovery_budget
+from synditracker.discover import candidates
 from synditracker.discover.frontier import registrar_alvo
 from synditracker.discover.gdelt import sourcelang_para
 from synditracker.discover.queries import ConsultasError, load_consultas
@@ -73,7 +80,11 @@ from synditracker.llm.client import LLMError, LLMResult, extract
 from synditracker.llm.prompts import PromptError
 from synditracker.llm.prompts import versao as versao_prompt_simples
 from synditracker.llm.router import RouterError, load_tiers, resolver_tier
-from synditracker.llm.schemas import ExtracaoEvento, TriagemResultado
+from synditracker.llm.schemas import (
+    ExtracaoEvento,
+    TriagemResultado,
+    construir_schema_extracao,
+)
 from synditracker.models import Nivel, PlanoDeColeta
 from synditracker.resolve.blocking import DataDeEventoInvalida, chave_bloco
 from synditracker.resolve.entities import resolver_empresa, resolver_organizacao
@@ -546,7 +557,11 @@ def rodar_tier2(
                 continue
             store.add(aberto.evento_id, aberto.vetor, bloco=chave)
 
-    prompt_versao = versao_prompt_simples(settings.prompts_dir, tier2.prompt)
+    instrumento_a = contexto_camada_a_para_prompt(codebook)
+    schema_tier2 = construir_schema_extracao(codebook)
+    prompt_versao = versao_prompt_simples(
+        settings.prompts_dir, tier2.prompt, instrumento_a
+    )
     gasto_inicial = repo.gasto_mes_atual(conn) if orcamento_mensal_usd is not None else 0.0
     gasto_stage = 0.0
     novos = 0
@@ -559,10 +574,11 @@ def rodar_tier2(
 
     def _extrair(doc: repo.DocumentoDB) -> object:
         contexto: dict[str, object] = {
+            **instrumento_a,
             "idioma": doc.idioma, "titulo": doc.titulo, "texto": doc.texto or "",
         }
         return extract(
-            ExtracaoEvento, contexto, tier2, prompt_nome=tier2.prompt,
+            schema_tier2, contexto, tier2, prompt_nome=tier2.prompt,
             prompts_dir=settings.prompts_dir, api_key=settings.openrouter_api_key,
             max_retries=tier2.max_retries,
         )
@@ -660,7 +676,9 @@ def rodar_tier2(
 
             repo.vincular_documento_evento(conn, doc.id, evento_id)
             for ator in extracao.organizacoes_atores:
-                organizacao_id = resolver_organizacao(conn, ator.nome, nivel=ator.nivel)
+                organizacao_id = resolver_organizacao(
+                    conn, ator.nome, nivel=ator.nivel, tipo=ator.tipo
+                )
                 repo.adicionar_evento_ator(conn, evento_id, organizacao_id)
             repo.salvar_embedding(conn, doc.id, modelo=gerador.nome_modelo, vetor=vetor)
 
@@ -674,7 +692,8 @@ def rodar_tier2(
                 codificador_id=codificador_pipeline_id, confianca=extracao.confianca,
                 codebook_versao=codebook.versao, criado_em=agora,
                 llm_call_id=llm_call_id, prompt_versao=prompt_versao,
-                schema_versao="ExtracaoEvento:v1",
+                schema_versao="ExtracaoEvento:v2",
+                justificativa_modelo=extracao.descricao_do_tipo,
             )
             for span in extracao.spans_evidencia:
                 # Citação que não aparece no documento é paráfrase, não evidência — não
@@ -713,7 +732,7 @@ def rodar_sweep(
     settings: Settings,
     *,
     orcamento_fetches: int = 2000,
-    orcamento_llm: int = 0,
+    orcamento_llm: int = 500,
     orcamento_revisao: int = 30,
     k_alvos: int = 50,
     dry_run: bool = False,
@@ -757,7 +776,8 @@ def rodar_sweep(
         registrar_alvo(
             conn, tipo="consulta",
             chave=f"{consulta.texto} sourcelang:{codigo}" if codigo else consulta.texto,
-            modalidade="consulta", idioma=consulta.idioma, criado_em=agora,
+            modalidade="consulta", idioma=consulta.idioma,
+            prioridade=consulta.prioridade, criado_em=agora,
         )
     from synditracker.ingest.registry import RegistryError, load_sources
 
@@ -790,6 +810,8 @@ def rodar_sweep(
                 "fetches": resultado.fetches, "candidatos": resultado.candidatos,
                 "passaram_tier0d": resultado.passaram_tier0d, "novos": resultado.novos,
                 "duplicados": resultado.duplicados, "erros": resultado.erros,
+                "pendentes_fetch": resultado.pendentes_fetch,
+                "retries_agendados": resultado.retries_agendados,
             },
             concluido_em=_agora(),
         )
@@ -910,6 +932,32 @@ def _alvo_polimorfico(
     return repo.resolver_alvo(conn, tipo="nenhum")
 
 
+def _reservar_llm_descoberta(conn: sqlite3.Connection, doc: repo.DocumentoDB) -> bool:
+    """Varreduras M4 têm livro de orçamento; documentos legados seguem processáveis."""
+    if doc.varredura_id is None:
+        return True
+    existe = conn.execute(
+        """SELECT 1 FROM orcamento_descoberta
+           WHERE varredura_id = ? AND dimensao = 'chamadas_llm'""",
+        (doc.varredura_id,),
+    ).fetchone()
+    if existe is None:
+        return True
+    return discovery_budget.reservar(conn, doc.varredura_id, "chamadas_llm", 1)
+
+
+def _consumir_llm_descoberta(conn: sqlite3.Connection, doc: repo.DocumentoDB) -> None:
+    if doc.varredura_id is None:
+        return
+    existe = conn.execute(
+        """SELECT 1 FROM orcamento_descoberta
+           WHERE varredura_id = ? AND dimensao = 'chamadas_llm'""",
+        (doc.varredura_id,),
+    ).fetchone()
+    if existe is not None:
+        discovery_budget.consumir(conn, doc.varredura_id, "chamadas_llm", 1)
+
+
 def rodar_sort(
     conn: sqlite3.Connection,
     settings: Settings,
@@ -989,6 +1037,7 @@ def rodar_sort(
     novidade_sem_descricao = 0
     por_rota: dict[str, int] = {}
     revisao_restante = orcamento_revisao
+    total_reivindicados = 0
     parada: Parada = None
 
     def _classificar(doc: repo.DocumentoDB) -> object:
@@ -1008,48 +1057,70 @@ def rodar_sort(
             parada = "orcamento"
             break
 
-        progress(i + 1, len(docs), f"classificando {len(lote)} documento(s)…")
-        respostas = chamar_em_paralelo(lote, _classificar, grau=settings.concorrencia_llm)
+        reivindicados = [
+            doc
+            for doc in lote
+            if repo.reivindicar_documento_sort(
+                conn,
+                doc.id,
+                run_id=run_id,
+                agora=_agora(),
+                ttl_segundos=settings.execucao_ttl_segundos,
+            )
+        ]
+        com_orcamento: list[repo.DocumentoDB] = []
+        for doc in reivindicados:
+            if _reservar_llm_descoberta(conn, doc):
+                com_orcamento.append(doc)
+            else:
+                repo.liberar_reivindicacao_sort(conn, doc.id, run_id=run_id)
+        reivindicados = com_orcamento
+        if not reivindicados:
+            i += len(lote)
+            if lote:
+                parada = "orcamento"
+            continue
+        total_reivindicados += len(reivindicados)
+        progress(i + 1, len(docs), f"classificando {len(reivindicados)} documento(s)…")
+        try:
+            respostas = chamar_em_paralelo(
+                reivindicados, _classificar, grau=settings.concorrencia_llm
+            )
+        except BaseException:
+            repo.liberar_reivindicacoes_sort_run(conn, run_id=run_id)
+            raise
 
         # Persistência serial e NA ORDEM — ver `chamar_em_paralelo`.
-        for doc, (valor, erro) in zip(lote, respostas, strict=True):
+        for doc, (valor, erro) in zip(reivindicados, respostas, strict=True):
             i += 1
             agora = _agora()
+            _consumir_llm_descoberta(conn, doc)
             if erro is not None:
                 if not isinstance(erro, LLMError | PromptError):
+                    repo.liberar_reivindicacoes_sort_run(conn, run_id=run_id)
                     raise erro
                 falha += 1
-                audit.registrar(
-                    conn, run_id=run_id, tier=4, provider=tier4.provider, model=tier4.model,
-                    prompt_versao=prompt_versao, documento_id=doc.id, tokens_in=None,
-                    tokens_cache_read=None, tokens_out=None,
-                    precos=tier4.preco_usd_por_milhao,
-                    json_valido=False, latencia_ms=None, criado_em=agora,
-                )
+                with transacao(conn, imediata=True):
+                    audit.registrar(
+                        conn, run_id=run_id, tier=4, provider=tier4.provider,
+                        model=tier4.model, prompt_versao=prompt_versao,
+                        documento_id=doc.id, tokens_in=None, tokens_cache_read=None,
+                        tokens_out=None, precos=tier4.preco_usd_por_milhao,
+                        json_valido=False, latencia_ms=None, criado_em=agora,
+                    )
+                    repo.liberar_reivindicacao_sort(conn, doc.id, run_id=run_id)
                 progress(i + 1, len(docs), f"doc {doc.id} falhou: {erro}")
                 continue
             resultado = cast("LLMResult[AcaoClassificada]", valor)
             acao = resultado.dado
-
-            llm_call_id = audit.registrar(
-                conn, run_id=run_id, tier=4, provider=resultado.provider,
-                model=resultado.model, prompt_versao=prompt_versao, documento_id=doc.id,
-                tokens_in=resultado.tokens_in,
-                tokens_cache_read=resultado.tokens_cache_read,
-                tokens_out=resultado.tokens_out, precos=tier4.preco_usd_por_milhao,
-                json_valido=True, latencia_ms=resultado.latencia_ms, criado_em=agora,
-            )
             custo = calcular_custo_usd(
                 tokens_in=resultado.tokens_in,
                 tokens_cache_read=resultado.tokens_cache_read,
                 tokens_out=resultado.tokens_out, precos=tier4.preco_usd_por_milhao,
             )
-            gasto_stage += custo or 0.0
-
-            repo.marcar_sort(
-                conn, doc.id, e_acao_sindical=acao.e_acao_sindical, confianca=acao.confianca
+            confianca_roteamento = aplicar_ou_descontar(
+                calibracao, acao.repertorio_confianca
             )
-
             rota = rotear(
                 e_acao_sindical=acao.e_acao_sindical,
                 repertorio=acao.repertorio,
@@ -1057,90 +1128,121 @@ def rodar_sort(
                 # calibração treinada (`synditracker calibrar`), a confiança do modelo
                 # passa pela isotônica ajustada às ratificações; sem ela, segue o teto
                 # conservador de 0,85 — `aplicar_ou_descontar` é quem decide.
-                confianca_calibrada=aplicar_ou_descontar(
-                    calibracao, acao.repertorio_confianca
-                ),
+                confianca_calibrada=confianca_roteamento,
                 e_vertical_foco=False,
                 entidade_nova=False,
                 orcamento_revisao_restante=revisao_restante,
             )
-            por_rota[rota.destino] = por_rota.get(rota.destino, 0) + 1
+            persistido = False
+            try:
+                with transacao(conn, imediata=True):
+                    persistido = repo.marcar_sort_reivindicado(
+                        conn,
+                        doc.id,
+                        run_id=run_id,
+                        e_acao_sindical=acao.e_acao_sindical,
+                        confianca=acao.confianca,
+                    )
+                    if not persistido:
+                        continue
+                    llm_call_id = audit.registrar(
+                        conn, run_id=run_id, tier=4, provider=resultado.provider,
+                        model=resultado.model, prompt_versao=prompt_versao,
+                        documento_id=doc.id, tokens_in=resultado.tokens_in,
+                        tokens_cache_read=resultado.tokens_cache_read,
+                        tokens_out=resultado.tokens_out, precos=tier4.preco_usd_por_milhao,
+                        json_valido=True, latencia_ms=resultado.latencia_ms, criado_em=agora,
+                    )
+                    if rota.destino != "descartado":
+                        evento_id = repo.inserir_evento(
+                            conn, tipo_repertorio=acao.repertorio,
+                            data_inicio=normalizar_data_iso(acao.data_inicio),
+                            data_fim=normalizar_data_iso(acao.data_fim), escala=acao.escala,
+                            criado_em=agora, criado_por=codificador_id,
+                            varredura_origem_id=doc.varredura_id,
+                        )
+                        repo.marcar_roteamento_evento(
+                            conn, evento_id, rota=rota.destino,
+                            confianca_crua=acao.repertorio_confianca,
+                            confianca_calibrada=confianca_roteamento,
+                            vertical_foco=False,
+                        )
+                        # Alvo POLIMÓRFICO, não só empresa. Metade da ação sindical do
+                        # mundo não tem empresa nomeada (greve setorial, queixa contra
+                        # um Estado); guardar só `empresa` perderia esses alvos.
+                        empresa_id = (
+                            resolver_empresa(conn, acao.alvo.nome)
+                            if acao.alvo.tipo == "empresa" and acao.alvo.nome
+                            else None
+                        )
+                        if empresa_id is not None:
+                            repo.adicionar_evento_alvo(conn, evento_id, empresa_id)
+                        repo.definir_alvo_evento(
+                            conn, evento_id, _alvo_polimorfico(conn, acao.alvo, empresa_id)
+                        )
+                        for pais in acao.paises:
+                            repo.adicionar_evento_local(conn, evento_id, pais=pais)
+                        for ator in acao.atores:
+                            repo.adicionar_evento_ator(
+                                conn,
+                                evento_id,
+                                resolver_organizacao(
+                                    conn, ator.nome, nivel=ator.nivel, tipo=ator.tipo
+                                ),
+                            )
+                        repo.vincular_documento_evento(conn, doc.id, evento_id)
 
+                        codificacao_id = repo.inserir_codificacao(
+                            conn, evento_id=evento_id, camada="A", valor=acao.repertorio,
+                            codificador_id=codificador_id,
+                            confianca=acao.repertorio_confianca,
+                            codebook_versao=codebook.versao, criado_em=agora,
+                            llm_call_id=llm_call_id, prompt_versao=prompt_versao,
+                            schema_versao=SCHEMA_CALIBRACAO_REPERTORIO,
+                            justificativa_modelo=acao.descricao_do_tipo,
+                        )
+                        for span in acao.spans_evidencia:
+                            posicao = localizar(doc.texto or "", span.texto)
+                            if posicao is None:
+                                continue
+                            repo.inserir_codificacao_span(
+                                conn, codificacao_id, documento_id=doc.id,
+                                span_inicio=posicao[0], span_fim=posicao[1],
+                                citacao=span.texto,
+                            )
+            except BaseException:
+                repo.liberar_reivindicacoes_sort_run(conn, run_id=run_id)
+                raise
+            if not persistido:
+                continue
+
+            candidates.marcar_classificacao_de_documento(
+                conn, doc.id, relevante=rota.destino != "descartado", agora=agora
+            )
+
+            gasto_stage += custo or 0.0
+            por_rota[rota.destino] = por_rota.get(rota.destino, 0) + 1
             if rota.destino == "descartado":
                 descartados += 1
                 progress(i + 1, len(docs), f"doc {doc.id}: não é ação sindical")
                 continue
-
             acao_sindical += 1
             if rota.destino == "humano":
                 revisao_restante = max(0, revisao_restante - 1)
             if acao.repertorio == "outro" and not acao.descricao_do_tipo:
                 novidade_sem_descricao += 1
-
-            evento_id = repo.inserir_evento(
-                conn, tipo_repertorio=acao.repertorio,
-                data_inicio=normalizar_data_iso(acao.data_inicio),
-                data_fim=normalizar_data_iso(acao.data_fim), escala=acao.escala,
-                criado_em=agora, criado_por=codificador_id,
-            )
-            repo.marcar_roteamento_evento(
-                conn, evento_id, rota=rota.destino,
-                confianca_crua=acao.repertorio_confianca,
-                confianca_calibrada=aplicar_ou_descontar(
-                    calibracao, acao.repertorio_confianca
-                ),
-                vertical_foco=False,
-            )
-            # Alvo POLIMÓRFICO, não só empresa. Metade da ação sindical do mundo não
-            # tem empresa nomeada (greve setorial, queixa contra um Estado); guardar só
-            # `empresa` desfaria na prática a decisão nº 7 alterada. `evento_alvo`
-            # continua sendo gravado quando há empresa, porque é o caminho que o M6
-            # (`campaign/link.py`) já lê para o backlog anterior ao `alvo_id`.
-            empresa_id = (
-                resolver_empresa(conn, acao.alvo.nome)
-                if acao.alvo.tipo == "empresa" and acao.alvo.nome
-                else None
-            )
-            if empresa_id is not None:
-                repo.adicionar_evento_alvo(conn, evento_id, empresa_id)
-            repo.definir_alvo_evento(
-                conn, evento_id, _alvo_polimorfico(conn, acao.alvo, empresa_id)
-            )
-            for pais in acao.paises:
-                repo.adicionar_evento_local(conn, evento_id, pais=pais)
-            for ator in acao.atores:
-                repo.adicionar_evento_ator(
-                    conn, evento_id, resolver_organizacao(conn, ator.nome, nivel=ator.nivel)
-                )
-            repo.vincular_documento_evento(conn, doc.id, evento_id)
-
-            codificacao_id = repo.inserir_codificacao(
-                conn, evento_id=evento_id, camada="A", valor=acao.repertorio,
-                codificador_id=codificador_id, confianca=acao.repertorio_confianca,
-                codebook_versao=codebook.versao, criado_em=agora,
-                llm_call_id=llm_call_id, prompt_versao=prompt_versao,
-                schema_versao=SCHEMA_CALIBRACAO_REPERTORIO,
-            )
-            for span in acao.spans_evidencia:
-                posicao = localizar(doc.texto or "", span.texto)
-                if posicao is None:
-                    continue
-                repo.inserir_codificacao_span(
-                    conn, codificacao_id, documento_id=doc.id, span_inicio=posicao[0],
-                    span_fim=posicao[1], citacao=span.texto,
-                )
             progress(i + 1, len(docs), f"doc {doc.id}: {acao.repertorio} → {rota.destino}")
 
     repo.finalizar_run(
         conn, run_id, status="cancelado" if parada else "concluido",
         metricas={
-            "total": len(docs), "acao_sindical": acao_sindical,
+            "total": total_reivindicados, "acao_sindical": acao_sindical,
             "descartados": descartados, "falha": falha, **por_rota,
         },
         concluido_em=_agora(),
     )
     return ResultadoSort(
-        total=len(docs), acao_sindical=acao_sindical, descartados=descartados,
+        total=total_reivindicados, acao_sindical=acao_sindical, descartados=descartados,
         falha=falha, custo_usd=gasto_stage, por_rota=por_rota,
         novidade_sem_descricao=novidade_sem_descricao, parada=parada,
     )
@@ -1186,7 +1288,10 @@ def rodar_finalizador_varredura(
             "campanhas": metricas.campanhas,
             "rejeicoes": metricas.rejeicoes,
             "chamadas_llm": metricas.chamadas_llm,
+            "tokens_economizados": metricas.tokens_economizados,
+            "tokens_cache_lidos": metricas.tokens_cache_lidos,
             "novos_para_revisao": metricas.novos_para_revisao,
+            "aguardando_revisao": metricas.aguardando_revisao,
             "custo_usd": metricas.custo_usd,
             "duracao_ms": metricas.duracao_ms,
         },
@@ -1270,6 +1375,9 @@ def rodar_campaign(
             alvo_empresa_id=proposta.alvo.empresa_id if proposta.alvo.tipo == "empresa" else None,
             alvo_id=alvo_id, corpo_coordenador_id=proposta.corpo_coordenador_id,
             evidencia_coordenacao=proposta.evidencia_coordenacao,
+            varredura_origem_id=repo.varredura_origem_comum_eventos(
+                conn, proposta.evento_ids
+            ),
         )
         for evento_id in proposta.evento_ids:
             repo.vincular_campanha_evento(conn, campanha_id, evento_id)
@@ -1362,7 +1470,10 @@ def rodar_pra_b(
     def _classificar(evento: repo.EventoCamadaBDB) -> object:
         return classificar_camada_b(
             codebook=codebook, repertorio=evento.tipo_repertorio,
-            atores=[{"nome": nome, "nivel": nivel} for nome, nivel in evento.atores],
+            atores=[
+                {"nome": nome, "nivel": nivel, "tipo": tipo}
+                for nome, nivel, tipo in evento.atores
+            ],
             paises=list(evento.paises), texto=evento.texto, alvo=tier3,
             prompt_nome=tier3.prompt, prompts_dir=settings.prompts_dir,
             api_key=settings.openrouter_api_key, max_retries=tier3.max_retries,
@@ -1400,7 +1511,7 @@ def rodar_pra_b(
             resultado = cast("LLMResult[BaseModel]", valor)
 
             sucesso += 1
-            audit.registrar(
+            llm_call_id = audit.registrar(
                 conn, run_id=run_id, tier=3, provider=resultado.provider, model=resultado.model,
                 prompt_versao=prompt_versao, documento_id=evento.documento_id,
                 tokens_in=resultado.tokens_in, tokens_cache_read=resultado.tokens_cache_read,
@@ -1414,11 +1525,22 @@ def rodar_pra_b(
             gasto_stage += custo or 0.0
 
             dado_b = cast("ResultadoCamadaBProtocol", resultado.dado)
+            repo.inserir_avaliacao_pra(
+                conn, evento_id=evento.evento_id, camada="B", estado=dado_b.estado,
+                justificativa=dado_b.justificativa_estado,
+                codificador_id=codificador_pipeline_id, confianca=dado_b.confianca,
+                codebook_versao=codebook.versao, criado_em=agora,
+                llm_call_id=llm_call_id, prompt_versao=prompt_versao,
+                schema_versao="CamadaB:v2",
+            )
             for r in dado_b.recursos:
                 codificacao_id = repo.inserir_codificacao(
                     conn, evento_id=evento.evento_id, camada="B", valor=r.recurso, modo=r.modo,
                     subdimensao=r.subdimensao, codificador_id=codificador_pipeline_id,
                     confianca=dado_b.confianca, codebook_versao=codebook.versao, criado_em=agora,
+                    llm_call_id=llm_call_id, prompt_versao=prompt_versao,
+                    schema_versao="CamadaB:v2", estado="presente",
+                    justificativa_modelo=r.justificativa,
                 )
                 # Mesmo contrato do Tier 2: o LLM cita, o código localiza. Um recurso da
                 # Camada B sem span verificável fica sem proveniência, mas continua na fila
@@ -1507,7 +1629,14 @@ def rodar_pra_c(
         return classificar_camada_c(
             codebook=codebook, alvo_descricao=campanha.alvo_descricao,
             paises=list(campanha.paises), evidencia_coordenacao=campanha.evidencia_coordenacao,
-            eventos_resumo=campanha.eventos_resumo, alvo=tier5, prompt_nome=tier5.prompt,
+            evidencias=[
+                {
+                    "evento_id": e.evento_id, "documento_id": e.documento_id,
+                    "fonte_slug": e.fonte_slug, "titulo": e.titulo, "texto": e.texto,
+                }
+                for e in campanha.evidencias
+            ],
+            alvo=tier5, prompt_nome=tier5.prompt,
             prompts_dir=settings.prompts_dir, api_key=settings.openrouter_api_key,
             max_retries=tier5.max_retries,
         )
@@ -1546,7 +1675,7 @@ def rodar_pra_c(
             resultado = cast("LLMResult[BaseModel]", valor)
 
             sucesso += 1
-            audit.registrar(
+            llm_call_id = audit.registrar(
                 conn, run_id=run_id, tier=5, provider=resultado.provider, model=resultado.model,
                 prompt_versao=prompt_versao, documento_id=None, tokens_in=resultado.tokens_in,
                 tokens_cache_read=resultado.tokens_cache_read, tokens_out=resultado.tokens_out,
@@ -1560,15 +1689,45 @@ def rodar_pra_c(
             gasto_stage += custo or 0.0
 
             dado_c = cast("ResultadoCamadaCProtocol", resultado.dado)
+            estados = [c.estado for c in dado_c.capacidades]
+            estado_geral = (
+                "evidencia_contraditoria"
+                if "evidencia_contraditoria" in estados
+                else "nao_avaliavel"
+                if all(estado == "nao_avaliavel" for estado in estados)
+                else "avaliado"
+            )
+            repo.inserir_avaliacao_pra(
+                conn, campanha_id=campanha.campanha_id, camada="C", estado=estado_geral,
+                justificativa="Capacidades avaliadas individualmente com textos-fonte.",
+                codificador_id=codificador_pipeline_id, confianca=dado_c.confianca,
+                codebook_versao=codebook.versao, criado_em=agora,
+                llm_call_id=llm_call_id, prompt_versao=prompt_versao,
+                schema_versao="CamadaC:v2",
+            )
+            evidencias_por_id = {e.documento_id: e for e in campanha.evidencias}
             for c in dado_c.capacidades:
-                if not c.presente:
-                    continue
-                repo.inserir_codificacao(
+                codificacao_id = repo.inserir_codificacao(
                     conn, campanha_id=campanha.campanha_id, camada="C", valor=c.capacidade,
                     codificador_id=codificador_pipeline_id, confianca=dado_c.confianca,
                     codebook_versao=codebook.versao, criado_em=agora,
+                    llm_call_id=llm_call_id, prompt_versao=prompt_versao,
+                    schema_versao="CamadaC:v2", estado=c.estado,
+                    justificativa_modelo=c.justificativa,
                 )
-                capacidades_presentes += 1
+                if c.estado == "presente":
+                    capacidades_presentes += 1
+                for span in c.spans_evidencia:
+                    evidencia = evidencias_por_id.get(span.documento_id)
+                    if evidencia is None:
+                        continue
+                    posicao = localizar(evidencia.texto, span.texto)
+                    if posicao is None:
+                        continue
+                    repo.inserir_codificacao_span(
+                        conn, codificacao_id, documento_id=span.documento_id,
+                        span_inicio=posicao[0], span_fim=posicao[1], citacao=span.texto,
+                    )
             progress(i + 1, len(campanhas), f"campanha {campanha.campanha_id}")
 
     repo.finalizar_run(

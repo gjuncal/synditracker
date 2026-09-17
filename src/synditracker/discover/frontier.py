@@ -25,6 +25,8 @@ class Alvo:
     dominio: str | None
     idioma: str | None
     modalidade: str
+    prioridade: str
+    regiao: str | None
     etag: str | None
     last_modified: str | None
     n_observacoes: int
@@ -38,15 +40,21 @@ def registrar_alvo(
     modalidade: str,
     dominio: str | None = None,
     idioma: str | None = None,
+    prioridade: str = "media",
+    regiao: str | None = None,
     criado_em: str,
 ) -> int:
     """Idempotente por `chave` — reinserir um alvo já conhecido não duplica nem reseta
     seu histórico de observações."""
     conn.execute(
         """
-        INSERT INTO alvo_fronteira (tipo, chave, dominio, idioma, modalidade, criado_em)
-        VALUES (:tipo, :chave, :dominio, :idioma, :modalidade, :criado_em)
-        ON CONFLICT(chave) DO NOTHING
+        INSERT INTO alvo_fronteira
+          (tipo, chave, dominio, idioma, modalidade, prioridade, regiao, criado_em)
+        VALUES (:tipo, :chave, :dominio, :idioma, :modalidade, :prioridade, :regiao,
+                :criado_em)
+        ON CONFLICT(chave) DO UPDATE SET
+          prioridade = excluded.prioridade,
+          regiao = COALESCE(excluded.regiao, alvo_fronteira.regiao)
         """,
         {
             "tipo": tipo,
@@ -54,6 +62,8 @@ def registrar_alvo(
             "dominio": dominio,
             "idioma": idioma,
             "modalidade": modalidade,
+            "prioridade": prioridade,
+            "regiao": regiao,
             "criado_em": criado_em,
         },
     )
@@ -79,6 +89,8 @@ def _linha_para_alvo(row: sqlite3.Row) -> Alvo:
         dominio=row["dominio"],
         idioma=row["idioma"],
         modalidade=row["modalidade"],
+        prioridade=row["prioridade"],
+        regiao=row["regiao"],
         etag=row["etag"],
         last_modified=row["last_modified"],
         n_observacoes=row["n_observacoes"],
@@ -89,7 +101,8 @@ def selecionar(conn: sqlite3.Connection, *, k: int, agora_iso: str) -> list[Alvo
     """Menos observado primeiro (`n_observacoes ASC`), depois o que espera há mais tempo
     (`ultimo_visto ASC`, nulo primeiro). Respeita `backoff_ate` sempre.
 
-    A seleção é ESTRATIFICADA POR MODALIDADE, não um `ORDER BY` global. Com ordenação
+    A seleção é ESTRATIFICADA por modalidade, idioma, região e prioridade, não um
+    `ORDER BY` global. Com ordenação
     global, a modalidade que tiver mais alvos consome o `k` inteiro e mata as outras de
     fome — medido em 2026-08-26, depois que a onda 2.2 (MELHORIAS_DESCOBERTA.md) levou
     os braços de consulta de 33 para 106: com `k=50`, os 50 selecionados eram TODOS
@@ -102,8 +115,12 @@ def selecionar(conn: sqlite3.Connection, *, k: int, agora_iso: str) -> list[Alvo
     preenchido enquanto houver alvo elegível.
     """
     contagens = conn.execute(
-        f"SELECT modalidade, COUNT(*) AS n FROM alvo_fronteira WHERE {_ELEGIVEL} "  # noqa: S608
-        "GROUP BY modalidade ORDER BY n ASC",
+        f"""SELECT modalidade, COALESCE(idioma, '') AS idioma_estrato,
+                   COALESCE(regiao, '') AS regiao_estrato, prioridade, COUNT(*) AS n
+            FROM alvo_fronteira WHERE {_ELEGIVEL}
+            GROUP BY modalidade, idioma_estrato, regiao_estrato, prioridade
+            ORDER BY CASE prioridade WHEN 'alta' THEN 0 WHEN 'media' THEN 1 ELSE 2 END,
+                     n ASC""",  # noqa: S608
         {"agora": agora_iso},
     ).fetchall()
     if not contagens:
@@ -116,10 +133,20 @@ def selecionar(conn: sqlite3.Connection, *, k: int, agora_iso: str) -> list[Alvo
             break
         cota = max(1, restante // (len(contagens) - i))
         rows = conn.execute(
-            f"SELECT id, tipo, chave, dominio, idioma, modalidade, etag, last_modified, "  # noqa: S608
-            f"n_observacoes FROM alvo_fronteira WHERE {_ELEGIVEL} AND modalidade = :modalidade "
+            f"SELECT id, tipo, chave, dominio, idioma, modalidade, prioridade, regiao, "  # noqa: S608
+            f"etag, last_modified, "
+            f"n_observacoes FROM alvo_fronteira WHERE {_ELEGIVEL} "
+            f"AND modalidade = :modalidade AND COALESCE(idioma, '') = :idioma "
+            f"AND COALESCE(regiao, '') = :regiao AND prioridade = :prioridade "
             f"{_ORDEM} LIMIT :cota",
-            {"agora": agora_iso, "modalidade": linha["modalidade"], "cota": cota},
+            {
+                "agora": agora_iso,
+                "modalidade": linha["modalidade"],
+                "idioma": linha["idioma_estrato"],
+                "regiao": linha["regiao_estrato"],
+                "prioridade": linha["prioridade"],
+                "cota": cota,
+            },
         ).fetchall()
         escolhidos.extend(_linha_para_alvo(row) for row in rows)
         restante -= len(rows)

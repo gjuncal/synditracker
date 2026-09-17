@@ -28,8 +28,10 @@
     <div class="stat-row">
       <div class="stat">Iniciada: <strong>{{ ultima_varredura.iniciada_em[:16] }}</strong></div>
       <div class="stat">Fetches: <strong>{{ ultima_varredura.fetches }}</strong> / orçamento {{ ultima_varredura.orcamento_fetches }}</div>
-      <div class="stat">Novos para revisão: <strong>{{ ultima_varredura.novos_para_revisao }}</strong></div>
-      <div class="stat">Tokens economizados (memória): <strong>{{ ultima_varredura.tokens_economizados }}</strong></div>
+      <div class="stat">Produzidos para revisão: <strong>{{ ultima_varredura.novos_para_revisao }}</strong></div>
+      <div class="stat">Ainda aguardando revisão: <strong>{{ ultima_varredura.aguardando_revisao }}</strong></div>
+      <div class="stat">Economia estimada por filtro: <strong>{{ ultima_varredura.tokens_economizados }}</strong> tokens</div>
+      <div class="stat">Tokens lidos do cache da LLM: <strong>{{ ultima_varredura.tokens_cache_lidos }}</strong></div>
     </div>
     {% if ultima_varredura.estado_metricas == 'parcial' %}
       <p class="empty-note">Métricas parciais: a coleta terminou, mas a classificação ainda não terminou.</p>

@@ -10,20 +10,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from synditracker.coding.codebook import Codebook
+from synditracker.coding.codebook import (
+    Codebook,
+    categorias_para_prompt,
+    contexto_camada_a_para_prompt,
+)
 from synditracker.llm.client import LLMResult, extract
 from synditracker.llm.prompts import versao
 from synditracker.llm.router import TierAlvo
 from synditracker.sort.schemas import AcaoClassificada, construir_schema
 
-
-def categorias_para_prompt(codebook: Codebook) -> list[dict[str, str]]:
-    """Mesma ordem de `codebook.camada_a` sempre — é o que garante que o prefixo do
-    prompt renderiza byte-idêntico entre chamadas (cache-hit, ver tiers.yaml tier 4)."""
-    return [
-        {"id": c.id, "rotulo_pt": c.rotulo_pt, "definicao": c.definicao}
-        for c in codebook.camada_a
-    ]
+__all__ = ["categorias_para_prompt", "classificar", "versao_prompt"]
 
 
 def versao_prompt(*, codebook: Codebook, prompts_dir: Path, prompt_nome: str) -> str:
@@ -35,7 +32,7 @@ def versao_prompt(*, codebook: Codebook, prompts_dir: Path, prompt_nome: str) ->
     análise — incluí-los daria uma versão por documento, que não identifica instrumento
     nenhum. Quem sabe fazer essa separação é este módulo, que monta o contexto; por
     isso a função mora aqui e não em `llm/prompts.py`."""
-    return versao(prompts_dir, prompt_nome, {"categorias": categorias_para_prompt(codebook)})
+    return versao(prompts_dir, prompt_nome, contexto_camada_a_para_prompt(codebook))
 
 
 def classificar(
@@ -49,10 +46,11 @@ def classificar(
     prompts_dir: Path,
     api_key: str | None,
     max_retries: int = 2,
+    request_options: dict[str, object] | None = None,
 ) -> LLMResult[AcaoClassificada]:
     schema = construir_schema(codebook)
     contexto: dict[str, object] = {
-        "categorias": categorias_para_prompt(codebook),
+        **contexto_camada_a_para_prompt(codebook),
         "idioma": idioma,
         "titulo": titulo,
         "texto": texto,
@@ -65,4 +63,5 @@ def classificar(
         prompts_dir=prompts_dir,
         api_key=api_key,
         max_retries=max_retries,
+        request_options=request_options,
     )

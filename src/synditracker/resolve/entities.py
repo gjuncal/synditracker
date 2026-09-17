@@ -51,7 +51,7 @@ from dataclasses import dataclass
 
 from synditracker.filter.gazetteer import GazetteerConfig
 from synditracker.filter.tier0 import normalizar
-from synditracker.models import Nivel
+from synditracker.models import Nivel, TipoOrganizacao
 
 LIMIAR_SIMILARIDADE = 0.55
 
@@ -88,7 +88,13 @@ def _melhor_match(nome: str, candidatos: list[_Candidato]) -> tuple[int, float] 
     return melhor
 
 
-def resolver_organizacao(conn: sqlite3.Connection, nome: str, *, nivel: Nivel) -> int:
+def resolver_organizacao(
+    conn: sqlite3.Connection,
+    nome: str,
+    *,
+    nivel: Nivel,
+    tipo: TipoOrganizacao = "sindicato",
+) -> int:
     """Blocagem por `nivel` (PRECOLETA.md §6.1): só compara contra organizações do
     MESMO nível declarado pelo LLM. Reduz o universo de candidatos e evita colisão de
     trigrama entre um sindicato local e uma GUF internacional que por acaso
@@ -112,8 +118,8 @@ def resolver_organizacao(conn: sqlite3.Connection, nome: str, *, nivel: Nivel) -
     if match is not None and match[1] >= LIMIAR_SIMILARIDADE:
         return match[0]
     cursor = conn.execute(
-        "INSERT INTO organizacao (nome, tipo, nivel, setores) VALUES (?, 'sindicato', ?, '[]')",
-        (nome, nivel),
+        "INSERT INTO organizacao (nome, tipo, nivel, setores) VALUES (?, ?, ?, '[]')",
+        (nome, tipo, nivel),
     )
     assert cursor.lastrowid is not None
     return cursor.lastrowid
@@ -152,7 +158,14 @@ def seed_from_gazetteer(conn: sqlite3.Connection, gazetteer: GazetteerConfig) ->
                 (empresa_id, alias),
             )
     for ator in gazetteer.sindicatos_atores:
-        organizacao_id = resolver_organizacao(conn, ator.termo, nivel=ator.nivel)
+        organizacao_id = resolver_organizacao(
+            conn, ator.termo, nivel=ator.nivel, tipo=ator.tipo
+        )
+        # O gazetteer é curado; corrige inclusive linhas semeadas por versões antigas,
+        # que gravavam toda organização como sindicato.
+        conn.execute(
+            "UPDATE organizacao SET tipo = ? WHERE id = ?", (ator.tipo, organizacao_id)
+        )
         for alias in ator.aliases:
             conn.execute(
                 "INSERT OR IGNORE INTO organizacao_alias (organizacao_id, alias) VALUES (?, ?)",

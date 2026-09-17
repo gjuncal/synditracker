@@ -1,0 +1,94 @@
+# Matriz M5 congelada em 2026-09-06. Preços abaixo são do MESMO upstream
+# (`deepinfra`) para evitar comparar modelos enquanto o roteador troca infraestrutura.
+# OpenRouter é o endpoint comum; fallback fica desligado e o upstream é allowlisted.
+versao: "2026-09-06.1"
+congelada_em: "2026-09-06"
+candidatos:
+  - id: incumbent-v4-flash
+    papel: incumbent
+    provider: openrouter
+    endpoint: https://openrouter.ai/api/v1
+    modelo: deepseek/deepseek-v4-flash-0731
+    upstream_exigido: deepinfra
+    modo_structured_output: tools
+    mode_instructor: TOOLS
+    tarefas: [tier1, tier2, sort]
+    timeout_s: 90
+    max_tokens: 8000
+    max_retries: 2
+    temperatura: null
+    reasoning: null
+    permitir_fallback: false
+    exigir_parametros: true
+    data_collection: deny
+    disponibilidade: disponivel
+    disponibilidade_verificada_em: "2026-09-06"
+    fonte_disponibilidade: https://openrouter.ai/deepseek/deepseek-v4-flash-0731
+    preco:
+      input_cache_miss: 0.06
+      input_cache_hit: 0.015
+      output: 0.18
+      verificado_em: "2026-09-06"
+      fonte: https://openrouter.ai/deepseek/deepseek-v4-flash-0731
+    observacoes: >-
+      Suporta tool calling, mas não JSON Schema via response_format; o benchmark usa
+      Instructor TOOLS e mede validade real do schema.
+
+  - id: desafiante-glm-flash
+    papel: desafiante
+    provider: openrouter
+    endpoint: https://openrouter.ai/api/v1
+    modelo: z-ai/glm-5.3-flash
+    upstream_exigido: deepinfra
+    modo_structured_output: tools
+    mode_instructor: TOOLS
+    tarefas: [tier1, tier2, sort]
+    timeout_s: 90
+    max_tokens: 8000
+    max_retries: 2
+    temperatura: null
+    reasoning: null
+    permitir_fallback: false
+    exigir_parametros: true
+    data_collection: deny
+    disponibilidade: disponivel
+    disponibilidade_verificada_em: "2026-09-06"
+    fonte_disponibilidade: https://openrouter.ai/z-ai/glm-5.3-flash
+    preco:
+      input_cache_miss: 0.075
+      input_cache_hit: 0.015
+      output: 0.25
+      verificado_em: "2026-09-06"
+      fonte: https://openrouter.ai/z-ai/glm-5.3-flash
+    observacoes: >-
+      Preço promocional observado no endpoint DeepInfra; precisa ser recongelado se o
+      experimento ocorrer depois da validade da promoção.
+
+  - id: arbitro-v4-pro
+    papel: forte_arbitro
+    provider: openrouter
+    endpoint: https://openrouter.ai/api/v1
+    modelo: deepseek/deepseek-v4-pro
+    upstream_exigido: deepinfra
+    modo_structured_output: json_schema_strict
+    mode_instructor: OPENROUTER_STRUCTURED_OUTPUTS
+    tarefas: [tier1, tier2, sort]
+    timeout_s: 150
+    max_tokens: 12000
+    max_retries: 1
+    temperatura: null
+    reasoning: high
+    permitir_fallback: false
+    exigir_parametros: true
+    data_collection: deny
+    disponibilidade: disponivel
+    disponibilidade_verificada_em: "2026-09-06"
+    fonte_disponibilidade: https://openrouter.ai/deepseek/deepseek-v4-pro
+    preco:
+      input_cache_miss: 1.30
+      input_cache_hit: 0.10
+      output: 2.60
+      verificado_em: "2026-09-06"
+      fonte: https://openrouter.ai/deepseek/deepseek-v4-pro
+    observacoes: >-
+      Começa como árbitro/escalonamento; não é candidato a processamento Pro universal.

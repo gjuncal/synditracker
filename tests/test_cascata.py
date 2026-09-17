@@ -126,6 +126,31 @@ def test_contabiliza_quem_respondeu() -> None:
     assert cascata.tentativas_por_provedor == {"a": 2, "b": 2}
 
 
+def test_telemetria_reflete_a_consulta_corrente_e_nao_sucesso_acumulado() -> None:
+    a = _Falso("a", [_ok(), _ERRO])
+    b = _Falso("b", [_ok()])
+    cascata = ProvedorEmCascata([a, b])
+
+    cascata.buscar("primeira")
+    cascata.buscar("segunda")
+
+    assert cascata.ultimo_provedor_respondente == "b"
+    assert [
+        (t.provedor, t.status, t.suspenso_apos) for t in cascata.ultimas_tentativas
+    ] == [("a", "erro", False), ("b", "ok", False)]
+
+
+def test_telemetria_preserva_429_quando_fallback_responde() -> None:
+    cascata = ProvedorEmCascata([_Falso("a", [_429]), _Falso("b", [_ok()])])
+
+    cascata.buscar("greve")
+
+    assert cascata.ultimo_provedor_respondente == "b"
+    assert [
+        (t.provedor, t.status, t.suspenso_apos) for t in cascata.ultimas_tentativas
+    ] == [("a", "429", True), ("b", "ok", False)]
+
+
 def test_nome_lista_a_ordem_da_cascata() -> None:
     assert ProvedorEmCascata([_Falso("gdelt", [_ok()]), _Falso("bing", [_ok()])]).nome == (
         "gdelt+bing"

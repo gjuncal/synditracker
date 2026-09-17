@@ -136,7 +136,7 @@ def test_upgrade_10_para_11_preserva_amostra_e_calibracao_legadas(tmp_path: Path
         "VALUES ('repertorio', '[0.1]', '[0.2]', 200, 0.1, ?)",
         ("2026-01-03T00:00:00+00:00",),
     )
-    assert migrate.apply_migrations(conn) == [11]
+    assert migrate.apply_migrations(conn) == [11, 12, 13, 14, 15, 16]
     veredito = repo.amostra_qa_vereditos(conn)[0]
     assert veredito.resultado == "incorreto"
     assert veredito.peso == 2.0

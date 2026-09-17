@@ -188,6 +188,64 @@ class TestRodarSort:
         assert evento["rota"] in {"humano", "proposto", "novidade", "incerto"}
         assert evento["confianca_crua"] == 0.8
 
+    def test_falha_na_persistencia_reverte_documento_evento_e_auditoria(
+        self, migrated_conn: sqlite3.Connection, settings: Settings, respx_mock: object,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(settings, "openrouter_api_key", "k")
+        fonte_id = _fonte(migrated_conn)
+        documento_id = _documento(
+            migrated_conn, fonte_id, 1, varredura_id=_varredura(migrated_conn)
+        )
+        respx_mock.post("https://openrouter.ai/api/v1/chat/completions").mock(
+            return_value=_resposta()
+        )
+
+        def _falhar(*args: object, **kwargs: object) -> int:
+            raise sqlite3.OperationalError("falha injetada depois do evento")
+
+        monkeypatch.setattr(repo, "inserir_codificacao", _falhar)
+
+        with pytest.raises(sqlite3.OperationalError, match="falha injetada"):
+            stages.rodar_sort(migrated_conn, settings)
+
+        documento = migrated_conn.execute(
+            """SELECT tier0_passou, tier1_relevante, evento_id,
+                      sort_reivindicado_por_run_id
+               FROM documento WHERE id = ?""",
+            (documento_id,),
+        ).fetchone()
+        assert tuple(documento) == (None, None, None, None)
+        assert migrated_conn.execute("SELECT COUNT(*) FROM evento").fetchone()[0] == 0
+        assert migrated_conn.execute("SELECT COUNT(*) FROM llm_call").fetchone()[0] == 0
+
+
+    def test_reivindicacao_do_sorter_impede_duas_runs_na_mesma_unidade(
+        self, migrated_conn: sqlite3.Connection,
+    ) -> None:
+        fonte_id = _fonte(migrated_conn)
+        documento_id = _documento(
+            migrated_conn, fonte_id, 1, varredura_id=_varredura(migrated_conn)
+        )
+        agora = datetime.now(UTC).isoformat()
+        run_1 = repo.iniciar_run(migrated_conn, "sort concorrente 1", agora)
+        run_2 = repo.iniciar_run(migrated_conn, "sort concorrente 2", agora)
+
+        assert repo.reivindicar_documento_sort(
+            migrated_conn, documento_id, run_id=run_1, agora=agora, ttl_segundos=3600
+        )
+        assert not repo.reivindicar_documento_sort(
+            migrated_conn, documento_id, run_id=run_2, agora=agora, ttl_segundos=3600
+        )
+        assert not repo.marcar_sort_reivindicado(
+            migrated_conn, documento_id, run_id=run_2,
+            e_acao_sindical=True, confianca=0.8,
+        )
+        assert repo.marcar_sort_reivindicado(
+            migrated_conn, documento_id, run_id=run_1,
+            e_acao_sindical=True, confianca=0.8,
+        )
+
     def test_nao_e_acao_sindical_nao_vira_evento_nem_fila(
         self, migrated_conn: sqlite3.Connection, settings: Settings, respx_mock: object,
         monkeypatch: pytest.MonkeyPatch,

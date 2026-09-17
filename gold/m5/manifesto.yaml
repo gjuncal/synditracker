@@ -1,0 +1,10 @@
+nome: synditracker-m5-piloto
+versao: 0.1.0-draft
+criado_em: "2026-09-06T00:00:00-03:00"
+congelado_em: null
+dupla_codificacao_probabilistica: false
+notas: >-
+  Manifesto vazio de recrutamento do corpus M5. O gold legado permanece em
+  gold/eventos como referência de regressão e não é promovido silenciosamente a
+  corpus humano: ele contém apenas positivos, somente inglês e resumos produzidos por IA.
+itens: []

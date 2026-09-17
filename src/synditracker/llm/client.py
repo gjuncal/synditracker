@@ -13,16 +13,20 @@ segurava a UI por até 30 min).
 
 from __future__ import annotations
 
+import hashlib
+import json
 import time
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from typing import Any, cast
 
 import instructor
 import openai
 from instructor.core import IncompleteOutputException
 from pydantic import BaseModel
 
+from synditracker.llm.privacy import opcoes_privacidade, redigir_contexto, validar_provedor
 from synditracker.llm.prompts import renderizar
 from synditracker.llm.router import TierAlvo
 
@@ -51,6 +55,13 @@ class LLMResult[T: BaseModel]:
     tokens_cache_read: int | None
     tokens_out: int | None
     latencia_ms: int
+    endpoint: str
+    provider_upstream: str | None
+    model_resposta: str | None
+    finish_reason: str | None
+    tentativas: int
+    saida_hash: str
+    custo_faturado_usd: float | None
 
 
 # Providers com API compatível com a da OpenAI: para estes o cliente HTTP é construído
@@ -102,6 +113,10 @@ def _cliente_cacheado(
 
 
 def _construir_cliente(alvo: TierAlvo, api_key: str | None) -> instructor.Instructor:
+    try:
+        validar_provedor(alvo)
+    except ValueError as exc:
+        raise LLMError(str(exc)) from exc
     if not api_key:
         raise LLMError(
             f"chave de API ausente para o provider '{alvo.provider}'. Defina "
@@ -141,6 +156,51 @@ def _e_saida_incompleta(exc: BaseException) -> bool:
     return "max_tokens" in str(exc).lower()
 
 
+def _atributo_extra(objeto: object, nome: str) -> object | None:
+    valor = getattr(objeto, nome, None)
+    if valor is not None:
+        return cast(object, valor)
+    extras = getattr(objeto, "model_extra", None)
+    return cast(object | None, extras.get(nome)) if isinstance(extras, dict) else None
+
+
+def _hash_resposta(resposta: object) -> str:
+    serializar = getattr(resposta, "model_dump", None)
+    if callable(serializar):
+        bruto = json.dumps(
+            serializar(mode="json"), ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        )
+    else:
+        bruto = repr(resposta)
+    return hashlib.sha256(bruto.encode("utf-8")).hexdigest()
+
+
+def _custo_resposta(valor: object | None) -> float | None:
+    if not isinstance(valor, int | float | str):
+        return None
+    try:
+        return float(valor)
+    except ValueError:
+        return None
+
+
+def _combinar_opcoes_privacidade(alvo: TierAlvo, opcoes_usuario: dict[str, Any]) -> dict[str, Any]:
+    """Acrescenta ZDR sem apagar a seleção explícita de upstream do benchmark."""
+    opcoes = dict(opcoes_usuario)
+    politica = opcoes_privacidade(alvo)
+    extra_politica = politica.get("extra_body")
+    if not isinstance(extra_politica, dict):
+        return opcoes
+    extra_usuario = opcoes.get("extra_body", {})
+    extra = dict(extra_usuario) if isinstance(extra_usuario, dict) else {}
+    provider_usuario = extra.get("provider", {})
+    provider = dict(provider_usuario) if isinstance(provider_usuario, dict) else {}
+    provider.update(extra_politica["provider"])
+    extra["provider"] = provider
+    opcoes["extra_body"] = extra
+    return opcoes
+
+
 def extract[T: BaseModel](
     schema: type[T],
     contexto: dict[str, object],
@@ -150,6 +210,7 @@ def extract[T: BaseModel](
     prompts_dir: Path,
     api_key: str | None,
     max_retries: int = 2,
+    request_options: dict[str, object] | None = None,
 ) -> LLMResult[T]:
     """Renderiza o prompt, chama o provider configurado, valida contra `schema`.
 
@@ -164,7 +225,9 @@ def extract[T: BaseModel](
     cliente HTTP) e o `instructor` também não (`max_retries=0` na chamada), então o
     total é a SOMA das tentativas, nunca o produto.
     """
-    prompt = renderizar(prompts_dir, prompt_nome, contexto)  # pode levantar PromptError
+    # Prompts e respostas brutos não são persistidos: a auditoria guarda somente
+    # versões, hashes, custos e métricas. Contatos no conteúdo também saem antes da rede.
+    prompt = renderizar(prompts_dir, prompt_nome, redigir_contexto(contexto))
     cliente = _construir_cliente(alvo, api_key)
 
     # O retry é NOSSO, não do `instructor` (por isso `max_retries=0` na chamada abaixo).
@@ -180,9 +243,26 @@ def extract[T: BaseModel](
     inicio = time.monotonic()
     orcamento_s = tentativas * alvo.timeout_s
     dado = resposta = None
+    tentativa_usada = 0
 
     for tentativa in range(1, tentativas + 1):
         try:
+            opcoes_usuario: dict[str, Any] = dict(request_options or {})
+            proibidas = {
+                "model",
+                "messages",
+                "response_model",
+                "max_retries",
+                "timeout",
+                "max_tokens",
+                "provider",
+            }
+            conflito = proibidas & opcoes_usuario.keys()
+            if conflito:
+                raise LLMError(
+                    "request_options não pode sobrescrever: " + ", ".join(sorted(conflito))
+                )
+            opcoes = _combinar_opcoes_privacidade(alvo, opcoes_usuario)
             dado, resposta = cliente.create_with_completion(
                 model=alvo.model,
                 messages=[{"role": "user", "content": prompt}],
@@ -190,8 +270,12 @@ def extract[T: BaseModel](
                 max_retries=0,
                 timeout=alvo.timeout_s,
                 max_tokens=alvo.max_tokens,
+                **opcoes,
             )
+            tentativa_usada = tentativa
             break
+        except LLMError:
+            raise
         except Exception as exc:
             if _e_timeout(exc):
                 raise LLMTimeout(
@@ -220,6 +304,12 @@ def extract[T: BaseModel](
     tokens_cache_read = (
         getattr(detalhe_cache, "cached_tokens", None) if detalhe_cache is not None else None
     )
+    escolhas = getattr(resposta, "choices", None)
+    primeira_escolha = escolhas[0] if escolhas else None
+    finish_reason_raw = getattr(primeira_escolha, "finish_reason", None)
+    provider_upstream_raw = _atributo_extra(resposta, "provider")
+    model_resposta_raw = getattr(resposta, "model", None)
+    custo_raw = _atributo_extra(uso, "cost") if uso is not None else None
 
     return LLMResult(
         dado=dado,
@@ -229,4 +319,11 @@ def extract[T: BaseModel](
         tokens_cache_read=tokens_cache_read,
         tokens_out=tokens_out,
         latencia_ms=latencia_ms,
+        endpoint=str(_BASE_URL_OPENAI_COMPAT.get(alvo.provider) or "https://api.openai.com/v1"),
+        provider_upstream=str(provider_upstream_raw) if provider_upstream_raw is not None else None,
+        model_resposta=str(model_resposta_raw) if model_resposta_raw is not None else None,
+        finish_reason=str(finish_reason_raw) if finish_reason_raw is not None else None,
+        tentativas=tentativa_usada,
+        saida_hash=_hash_resposta(resposta),
+        custo_faturado_usd=_custo_resposta(custo_raw),
     )

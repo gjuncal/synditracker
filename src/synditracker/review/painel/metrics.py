@@ -19,11 +19,14 @@ from synditracker.sample.qa import RelatorioQA
 @dataclass(frozen=True)
 class RodapeProveniencia:
     total: int
-    ratificados_humano: int
-    propostos_maquina: int
-    novidade: int
-    incerto: int
-    legado: int
+    origem_humana: int
+    origem_maquina: int
+    origem_legada: int
+    status_propostos: int
+    status_ratificados: int
+    status_rejeitados: int
+    rota_novidade: int
+    rota_incerto: int
     taxa_erro_medida: float | None
     ic_erro: tuple[float, float] | None
     n_amostra_qa: int
@@ -32,17 +35,25 @@ class RodapeProveniencia:
 def rodape_de_eventos(
     conn: sqlite3.Connection, *, relatorio_qa: RelatorioQA | None = None
 ) -> RodapeProveniencia:
-    """`rota` ausente é legado/desconhecido, nunca evidência de revisão humana."""
-    rows = conn.execute("SELECT rota, status_verificacao, n FROM v_proveniencia").fetchall()
+    """Mantém proveniência, status e rota como eixos independentes."""
+    rows = conn.execute("SELECT proveniencia, status_verificacao, n FROM v_proveniencia").fetchall()
 
-    por_rota: dict[str, int] = {}
-    ratificados = 0
+    por_origem: dict[str, int] = {}
+    por_status: dict[str, int] = {}
     for row in rows:
-        por_rota[row["rota"]] = por_rota.get(row["rota"], 0) + row["n"]
-        if row["status_verificacao"] == "ratificado":
-            ratificados += row["n"]
+        por_origem[row["proveniencia"]] = por_origem.get(row["proveniencia"], 0) + row["n"]
+        por_status[row["status_verificacao"]] = (
+            por_status.get(row["status_verificacao"], 0) + row["n"]
+        )
 
-    total = sum(por_rota.values())
+    rotas = conn.execute(
+        """SELECT
+             SUM(CASE WHEN rota = 'novidade' THEN 1 ELSE 0 END) AS novidade,
+             SUM(CASE WHEN rota = 'incerto' THEN 1 ELSE 0 END) AS incerto
+           FROM evento"""
+    ).fetchone()
+
+    total = sum(por_origem.values())
     n_amostra = 0
     taxa_erro = None
     ic = None
@@ -54,13 +65,14 @@ def rodape_de_eventos(
 
     return RodapeProveniencia(
         total=total,
-        ratificados_humano=ratificados,
-        # A migração 008 normaliza `proposto` para `maquina` na view. Aceitar o nome
-        # antigo mantém a leitura segura de um banco aberto durante a migração.
-        propostos_maquina=por_rota.get("maquina", por_rota.get("proposto", 0)),
-        novidade=por_rota.get("novidade", 0),
-        incerto=por_rota.get("incerto", 0),
-        legado=por_rota.get("legado", 0),
+        origem_humana=por_origem.get("humano", 0),
+        origem_maquina=por_origem.get("maquina", 0),
+        origem_legada=por_origem.get("legado", 0),
+        status_propostos=por_status.get("proposto", 0),
+        status_ratificados=por_status.get("ratificado", 0),
+        status_rejeitados=por_status.get("rejeitado", 0),
+        rota_novidade=rotas["novidade"] or 0,
+        rota_incerto=rotas["incerto"] or 0,
         taxa_erro_medida=taxa_erro,
         ic_erro=ic,
         n_amostra_qa=n_amostra,
@@ -113,8 +125,10 @@ def top_dominios(conn: sqlite3.Connection, *, limite: int = 10) -> list[DominioR
     ).fetchall()
     return [
         DominioRendimento(
-            dominio=r["dominio"], documentos=r["documentos"],
-            passaram_tier0=r["passaram_tier0"] or 0, eventos=r["eventos"] or 0,
+            dominio=r["dominio"],
+            documentos=r["documentos"],
+            passaram_tier0=r["passaram_tier0"] or 0,
+            eventos=r["eventos"] or 0,
         )
         for r in rows
     ]
@@ -128,7 +142,9 @@ class ResumoVarredura:
     fetches: int
     orcamento_fetches: int
     novos_para_revisao: int
+    aguardando_revisao: int
     tokens_economizados: int
+    tokens_cache_lidos: int
     estado_metricas: str
 
 
@@ -137,10 +153,15 @@ def ultima_varredura(conn: sqlite3.Connection) -> ResumoVarredura | None:
     if row is None:
         return None
     return ResumoVarredura(
-        id=row["id"], iniciada_em=row["iniciada_em"], status=row["status"],
-        fetches=row["fetches"], orcamento_fetches=row["orcamento_fetches"],
+        id=row["id"],
+        iniciada_em=row["iniciada_em"],
+        status=row["status"],
+        fetches=row["fetches"],
+        orcamento_fetches=row["orcamento_fetches"],
         novos_para_revisao=row["novos_para_revisao"],
+        aguardando_revisao=row["aguardando_revisao"],
         tokens_economizados=row["tokens_economizados"],
+        tokens_cache_lidos=row["tokens_cache_lidos"],
         estado_metricas=row["estado_metricas"],
     )
 
@@ -157,10 +178,11 @@ class RepertorioContado:
     repertorio: str
     humano: int
     maquina: int
+    legado: int
 
     @property
     def total(self) -> int:
-        return self.humano + self.maquina
+        return self.humano + self.maquina + self.legado
 
 
 def repertorio_por_origem(conn: sqlite3.Connection) -> list[RepertorioContado]:
@@ -178,8 +200,8 @@ def repertorio_por_origem(conn: sqlite3.Connection) -> list[RepertorioContado]:
         """
         SELECT COALESCE(repertorio_efetivo, tipo_repertorio) AS repertorio,
                SUM(CASE WHEN repertorio_origem = 'humano' THEN 1 ELSE 0 END) AS humano,
-               SUM(CASE WHEN repertorio_origem IS NULL
-                         OR repertorio_origem <> 'humano' THEN 1 ELSE 0 END) AS maquina
+               SUM(CASE WHEN repertorio_origem = 'maquina' THEN 1 ELSE 0 END) AS maquina,
+               SUM(CASE WHEN repertorio_origem = 'legado' THEN 1 ELSE 0 END) AS legado
         FROM v_evento_analitico
         WHERE COALESCE(repertorio_efetivo, tipo_repertorio) IS NOT NULL
         GROUP BY 1
@@ -188,7 +210,10 @@ def repertorio_por_origem(conn: sqlite3.Connection) -> list[RepertorioContado]:
     ).fetchall()
     return [
         RepertorioContado(
-            repertorio=r["repertorio"], humano=r["humano"] or 0, maquina=r["maquina"] or 0
+            repertorio=r["repertorio"],
+            humano=r["humano"] or 0,
+            maquina=r["maquina"] or 0,
+            legado=r["legado"] or 0,
         )
         for r in rows
     ]

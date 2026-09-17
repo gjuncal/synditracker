@@ -59,6 +59,8 @@ def test_classificar_camada_b_chama_llm_e_valida(respx_mock: object) -> None:
         return_value=_resposta(
             "RecursoCamadaBProposto",  # nome real não importa pro parsing de instructor
             {
+                "estado": "avaliado",
+                "justificativa_estado": "o texto descreve o uso do recurso",
                 "recursos": [{
                     "recurso": "estrutural", "modo": "mobiliza", "justificativa": "greve",
                     "span_evidencia": {"inicio": 0, "fim": 5, "texto": "greve"},
@@ -89,7 +91,15 @@ def test_classificar_camada_c_chama_llm_e_valida(respx_mock: object) -> None:
             "CapacidadeCamadaCProposta",
             {
                 "capacidades": [
-                    {"capacidade": c, "presente": c == "articulacao", "justificativa": "x"}
+                    {
+                        "capacidade": c,
+                        "estado": "presente" if c == "articulacao" else "nao_avaliavel",
+                        "justificativa": "x",
+                        "spans_evidencia": (
+                            [{"documento_id": 7, "texto": "mesmo ator"}]
+                            if c == "articulacao" else []
+                        ),
+                    }
                     for c in codebook.valores_camada_c()
                 ],
                 "confianca": 0.8,
@@ -99,12 +109,18 @@ def test_classificar_camada_c_chama_llm_e_valida(respx_mock: object) -> None:
 
     resultado = classificar_camada_c(
         codebook=codebook, alvo_descricao="Empresa Exemplo", paises=["BR", "DE"],
-        evidencia_coordenacao="2 eventos, mesmo ator em ambos.", eventos_resumo="- greve_total",
+        evidencia_coordenacao="2 eventos, mesmo ator em ambos.",
+        evidencias=[{
+            "evento_id": 3, "documento_id": 7, "fonte_slug": "teste",
+            "titulo": "Ação coordenada", "texto": "mesmo ator",
+        }],
         alvo=_tier_alvo(), prompt_nome="camada_c.jinja", prompts_dir=settings.prompts_dir,
         api_key="chave-de-teste",
     )
 
-    presentes = [c.capacidade for c in resultado.dado.capacidades if c.presente]  # type: ignore[attr-defined]
+    presentes = [
+        c.capacidade for c in resultado.dado.capacidades if c.estado == "presente"
+    ]  # type: ignore[attr-defined]
     assert presentes == ["articulacao"]
 
 
@@ -134,11 +150,13 @@ def test_prefixo_camada_c_e_byte_identico_entre_campanhas() -> None:
     a = renderizar(
         settings.prompts_dir, "camada_c.jinja",
         {"capacidades": capacidades, "alvo": "Empresa A", "paises": ["BR"],
-         "evidencia_coordenacao": "x", "eventos_resumo": "- a"},
+         "evidencia_coordenacao": "x", "evidencias": []},
     )
     b = renderizar(
         settings.prompts_dir, "camada_c.jinja",
         {"capacidades": capacidades, "alvo": "Empresa B", "paises": ["DE", "FR", "IT"],
-         "evidencia_coordenacao": "y" * 50, "eventos_resumo": "- a\n- b\n- c"},
+         "evidencia_coordenacao": "y" * 50,
+         "evidencias": [{"evento_id": 1, "documento_id": 2, "fonte_slug": "x",
+                          "titulo": None, "texto": "a"}]},
     )
     assert a.split("---")[0] == b.split("---")[0]

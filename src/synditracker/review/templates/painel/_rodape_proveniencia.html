@@ -1,11 +1,16 @@
 {# Componente obrigatório (DASHBOARD.md §2): todo agregado do painel exibe proveniência
    e erro medido. Espera `rodape` (painel.metrics.RodapeProveniencia) no contexto. #}
 <div class="rodape-proveniencia">
-  <span class="pill pill--ratificado">{{ rodape.ratificados_humano }} ratificados</span>
-  <span class="pill pill--llm">{{ rodape.propostos_maquina }} propostos (máquina)</span>
-  {% if rodape.novidade %}<span class="pill pill--proposto">{{ rodape.novidade }} novidade</span>{% endif %}
-  {% if rodape.incerto %}<span class="pill pill--rejeitado">{{ rodape.incerto }} incerto</span>{% endif %}
-  {% if rodape.legado %}<span class="pill">{{ rodape.legado }} origem desconhecida/legado</span>{% endif %}
+  <span class="pill pill--ratificado">{{ rodape.origem_humana }} categoria humana</span>
+  <span class="pill pill--llm">{{ rodape.origem_maquina }} categoria de máquina</span>
+  {% if rodape.origem_legada %}<span class="pill">{{ rodape.origem_legada }} origem desconhecida/legado</span>{% endif %}
+  <span class="meta">
+    status: {{ rodape.status_ratificados }} ratificados,
+    {{ rodape.status_propostos }} propostos,
+    {{ rodape.status_rejeitados }} rejeitados.
+  </span>
+  {% if rodape.rota_novidade %}<span class="pill pill--proposto">rota novidade: {{ rodape.rota_novidade }}</span>{% endif %}
+  {% if rodape.rota_incerto %}<span class="pill pill--rejeitado">rota incerta: {{ rodape.rota_incerto }}</span>{% endif %}
   <span class="meta">
     {% if rodape.taxa_erro_medida is not none %}
       erro medido {{ "%.1f"|format(rodape.taxa_erro_medida * 100) }}% (amostra QA, n={{ rodape.n_amostra_qa }})

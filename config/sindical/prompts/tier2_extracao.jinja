@@ -3,10 +3,23 @@ descrevendo uma ação sindical. Preencha os campos com base SOMENTE no texto ab
 infira nem presuma o que não está escrito nele.
 
 Regras obrigatórias:
-- "tipo_repertorio" deve ser exatamente um destes códigos fechados: greve_total,
-  greve_parcial, paralisacao, boicote, campanha_denuncia, acordo_marco_global,
-  criacao_de_rede, reuniao_de_rede, queixa_ocde_pcn, queixa_oit,
-  acao_lei_diligencia_devida, coalizao_com_ong, solidariedade_transfronteirica, outro.
+- "tipo_repertorio" deve ser exatamente um destes códigos, conforme a definição e os
+  exemplos do codebook:
+{% for c in categorias %}
+  - {{ c.id }}: {{ c.rotulo_pt }} — {{ c.definicao }}
+{% if c.exemplos_positivos %}
+    Evidência compatível: {% for e in c.exemplos_positivos %}{{ e }}{% if not loop.last %} | {% endif %}{% endfor %}
+{% endif %}
+{% if c.exemplos_negativos %}
+    Não confundir com: {% for e in c.exemplos_negativos %}{{ e }}{% if not loop.last %} | {% endif %}{% endfor %}
+{% endif %}
+{% endfor %}
+- Aplique também estas regras de fronteira do codebook:
+{% for regra in regras_desambiguacao %}
+  - {{ regra }}
+{% endfor %}
+- Se nenhuma categoria descrever bem o ato, use "outro" e preencha obrigatoriamente
+  "descricao_do_tipo" com uma frase curta e factual.
 - "organizacoes_atores" e "empresas_alvo": só nomes de ORGANIZAÇÕES e EMPRESAS. NUNCA
   inclua nome de pessoa física, cargo com nome de titular, ou qualquer dado que
   identifique um indivíduo — isso é proibido por lei aqui (LGPD art. 5º II / GDPR art. 9º
@@ -17,7 +30,9 @@ Regras obrigatórias:
   nacional (central/confederação de um país, ex.: CUT, AFL-CIO) ou local (sindicato ou
   rede de base específica, ex.: sindicato de uma categoria numa cidade). Na dúvida entre
   dois níveis, escolha o mais amplo — é mais fácil um humano restringir depois do que
-  reconstruir a hierarquia perdida.
+  reconstruir a hierarquia perdida. Preencha também "tipo": sindicato,
+  federacao_confederacao, central_sindical, rede_alianca, ong_movimento,
+  organizacao_apoio ou outro. Não reduza toda organização a sindicato.
 - "spans_evidencia": cite de 2 a 5 trechos LITERAIS do "Texto:" abaixo que sustentam a
   extração — copiados caractere por caractere, sem reescrever nem resumir. NÃO calcule
   posição nem offset: a localização de cada trecho é feita depois, no código.

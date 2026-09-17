@@ -1,4 +1,5 @@
-# Codebook PRA — v0.1.0, primeira versão "de verdade" (M0, IMPLEMENTATION_PLAN.md §7).
+# Codebook PRA — v0.1.1. Os rótulos de 0.1.0 foram mantidos; esta revisão torna
+# exemplos e regras de fronteira parte efetiva dos dois prompts de Camada A.
 #
 # Substitui o scaffold 0.0.0. Decisão de granularidade (bloqueio §10.1) fechada em
 # 2026-08-04: HÍBRIDA. Ver `confiabilidade.granularidade` no fim do arquivo para a
@@ -22,8 +23,29 @@
 # codebook, são decisões de protocolo de pesquisa): segundo codificador (§10.2),
 # escopo temporal prospectivo vs. backfill (§10.3), licenciamento do dado (§10.4).
 
-versao: "0.1.0"
+versao: "0.1.1"
 granularidade_decidida: true
+
+regras_desambiguacao:
+  - >
+    Codifique o ato que o texto afirma ter ocorrido. Intenção, plano, aprovação ou
+    anúncio de uma ação futura não equivalem à execução dessa ação.
+  - >
+    Use coalizao_com_ong somente quando ao menos uma organização sindical e uma
+    ONG/movimento não sindical forem identificadas e a ação conjunta estiver explícita.
+  - >
+    Use solidariedade_transfronteirica somente quando houver apoio concreto atravessando
+    fronteiras; citar outro país ou uma organização internacional não basta.
+  - >
+    Use acordo_marco_global somente para negociação formal, assinatura ou renovação
+    explicitamente identificada como acordo marco/global framework agreement; mera
+    menção ao acordo ou negociação coletiva local não basta.
+  - >
+    Uma reunião de rede não implica, por si só, formação, aprendizagem ou construção de
+    capacidade; registre apenas o ato sustentado pelo texto.
+  - >
+    Não transfira ao evento isolado propriedades descritas apenas para a campanha, a
+    organização ou uma série mais ampla de ações.
 
 camada_a: # repertório de ação — enumeração fechada, descritiva, automatizável por LLM
   - id: greve_total

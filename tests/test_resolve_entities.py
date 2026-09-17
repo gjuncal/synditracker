@@ -71,6 +71,18 @@ def test_resolver_organizacao_grava_nivel(migrated_conn: sqlite3.Connection) -> 
     assert row["tipo"] == "sindicato"
 
 
+def test_resolver_organizacao_preserva_tipo_extraido(
+    migrated_conn: sqlite3.Connection,
+) -> None:
+    org_id = resolver_organizacao(
+        migrated_conn, "Aliança Global X", nivel="internacional", tipo="rede_alianca"
+    )
+    row = migrated_conn.execute(
+        "SELECT tipo FROM organizacao WHERE id = ?", (org_id,)
+    ).fetchone()
+    assert row["tipo"] == "rede_alianca"
+
+
 def test_seed_from_gazetteer_real_e_idempotente(migrated_conn: sqlite3.Connection) -> None:
     from synditracker.filter.gazetteer import load_gazetteer
 
@@ -82,6 +94,10 @@ def test_seed_from_gazetteer_real_e_idempotente(migrated_conn: sqlite3.Connectio
     n_orgs_1 = migrated_conn.execute("SELECT COUNT(*) AS n FROM organizacao").fetchone()["n"]
     assert n_empresas_1 == len(gazetteer.empresas)
     assert n_orgs_1 == len(gazetteer.sindicatos_atores)
+    uni = migrated_conn.execute(
+        "SELECT tipo FROM organizacao WHERE nome = 'UNI Global Union'"
+    ).fetchone()
+    assert uni["tipo"] == "federacao_confederacao"
 
     seed_from_gazetteer(migrated_conn, gazetteer)  # rerun não deve duplicar
     n_empresas_2 = migrated_conn.execute("SELECT COUNT(*) AS n FROM empresa").fetchone()["n"]

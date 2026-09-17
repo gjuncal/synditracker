@@ -13,7 +13,7 @@
     <div class="stat">Período <strong>{{ evento.data_inicio or "?" }}{% if evento.data_fim and evento.data_fim != evento.data_inicio %} – {{ evento.data_fim }}{% endif %}</strong></div>
     <div class="stat">Países <strong>{{ paises|join(", ") if paises else "—" }}</strong></div>
     <div class="stat">Empresas-alvo <strong>{{ alvos|map(attribute="nome")|join(", ") if alvos else "—" }}</strong></div>
-    <div class="stat">Atores <strong>{{ atores|map(attribute="nome")|join(", ") if atores else "—" }}</strong></div>
+    <div class="stat">Atores <strong>{% for ator in atores %}{{ ator.nome }} ({{ ator.tipo }}){% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</strong></div>
   </div>
 
   <div class="evento-grid">
@@ -139,7 +139,10 @@
 
       <div class="card">
         <h3>Camada B — recurso mobilizado</h3>
-        <p style="font-size: 0.82rem">Multi-label; sem proposta automática (§9.4/M4) — <em>humano_obrigatorio</em> no codebook.</p>
+        <p style="font-size: 0.82rem">Multi-label; propostas automáticas exigem evidência literal e permanecem sujeitas a revisão humana.</p>
+        {% for avaliacao in avaliacoes_b %}
+        <p class="cod-nota"><strong>Estado da avaliação:</strong> {{ avaliacao.estado }} — {{ avaliacao.justificativa }}</p>
+        {% endfor %}
         <form
           hx-post="/eventos/{{ evento.id }}/camada-b"
           hx-target="#camada-b-lista"

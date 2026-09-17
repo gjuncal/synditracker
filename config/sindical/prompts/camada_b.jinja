@@ -37,6 +37,11 @@ Exemplos de referência (DESIGN.md §6):
 | Coalizão nova com ONG/movimento social | societal (coalizacional) | constroi |
 
 Regras obrigatórias:
+- Primeiro decida "estado": "avaliado" somente quando o texto demonstra ao menos um
+  recurso efetivamente mobilizado, construído ou convertido; "nao_avaliavel" quando o
+  texto não contém evidência suficiente; "evidencia_contraditoria" quando trechos
+  relevantes sustentam conclusões incompatíveis. Nos dois últimos estados, devolva
+  "recursos": [] e explique em "justificativa_estado". Não force uma categoria.
 - Multi-label: liste TODOS os recursos que esta ação mobiliza/constrói/converte — a
   maioria das ações reais envolve mais de um. Ordene do mais central ao menos central.
 - "subdimensao": deixar em branco é normal e aceitável quando o texto só permite
@@ -53,7 +58,7 @@ Regras obrigatórias:
 
 ---
 Repertório já classificado (Camada A): {{ repertorio }}
-Atores envolvidos: {% for a in atores %}{{ a.nome }} ({{ a.nivel }}){% if not loop.last %}, {% endif %}{% endfor %}
+Atores envolvidos: {% for a in atores %}{{ a.nome }} ({{ a.tipo|default("sindicato") }}, {{ a.nivel }}){% if not loop.last %}, {% endif %}{% endfor %}
 Países: {{ paises | join(", ") }}
 Texto do(s) documento(s):
 {{ texto }}

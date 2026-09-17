@@ -1,0 +1,9 @@
+nome: synditracker-m5-recuperacao
+versao: 0.1.0-draft
+janela_inicio: "2026-01-01"
+janela_fim: "2026-12-31"
+congelado_em: "2026-09-06T00:00:00-03:00"
+limitacoes_selecao: >-
+  Universo ainda vazio. Eventos deverão vir de fontes independentes definidas antes da
+  medição; o resultado será recall somente nessa referência, nunca da busca mundial.
+eventos: []

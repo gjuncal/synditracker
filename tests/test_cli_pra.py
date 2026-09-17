@@ -85,6 +85,8 @@ def test_process_pra_b_insere_codificacao_visivel_na_ui(
         return_value=_resposta_tool_call(
             "CodificacaoCamadaBComCodebook",
             {
+                "estado": "avaliado",
+                "justificativa_estado": "o texto descreve o uso do recurso",
                 "recursos": [{
                     "recurso": "estrutural", "modo": "mobiliza",
                     "subdimensao": "workplace_bargaining", "justificativa": "greve geral",
@@ -105,11 +107,13 @@ def test_process_pra_b_insere_codificacao_visivel_na_ui(
     assert codificacoes[0].subdimensao == "workplace_bargaining"
     assert codificacoes[0].codificador_id.startswith("pipeline:openrouter/")
     assert codificacoes[0].codificador_tipo == "llm"
+    assert codificacoes[0].justificativa_modelo == "greve geral"
     assert len(codificacoes[0].spans) == 1
+    assert repo.eventos_pendentes_camada_b(conn) == []
     conn.close()
 
 
-def test_process_pra_c_insere_apenas_capacidades_presentes(
+def test_process_pra_c_persiste_estados_e_evidencia_por_capacidade(
     respx_mock: object, db_path: Path
 ) -> None:
     conn = connect(db_path)
@@ -119,6 +123,7 @@ def test_process_pra_c_insere_apenas_capacidades_presentes(
     )
     fonte_id = conn.execute("SELECT id FROM fonte").fetchone()["id"]
     eventos = []
+    documentos = []
     for i, pais in enumerate(("BR", "DE")):
         ev = repo.inserir_evento(
             conn, tipo_repertorio="greve_total", data_inicio="2026-08-01", data_fim="2026-08-01",
@@ -133,6 +138,7 @@ def test_process_pra_c_insere_apenas_capacidades_presentes(
         repo.vincular_documento_evento(conn, doc_id, ev)
         repo.adicionar_evento_local(conn, ev, pais=pais)
         eventos.append(ev)
+        documentos.append(doc_id)
 
     campanha_id = repo.inserir_campanha(
         conn, nome="Empresa X — campanha", corpo_coordenador_id=None,
@@ -151,7 +157,15 @@ def test_process_pra_c_insere_apenas_capacidades_presentes(
             "CodificacaoCamadaCComCodebook",
             {
                 "capacidades": [
-                    {"capacidade": c, "presente": c == "articulacao", "justificativa": "x"}
+                    {
+                        "capacidade": c,
+                        "estado": "presente" if c == "articulacao" else "nao_avaliavel",
+                        "justificativa": "x",
+                        "spans_evidencia": (
+                            [{"documento_id": documentos[0], "texto": "Greve em BR."}]
+                            if c == "articulacao" else []
+                        ),
+                    }
                     for c in codebook.valores_camada_c()
                 ],
                 "confianca": 0.75,
@@ -163,9 +177,12 @@ def test_process_pra_c_insere_apenas_capacidades_presentes(
 
     conn = connect(db_path)
     codificacoes = repo.codificacoes_de_campanha(conn, campanha_id, camada="C")
-    assert len(codificacoes) == 1  # só "articulacao" (presente=True) virou linha
-    assert codificacoes[0].valor == "articulacao"
-    assert codificacoes[0].codificador_tipo == "llm"
+    assert len(codificacoes) == len(codebook.valores_camada_c())
+    presentes = [c for c in codificacoes if c.estado == "presente"]
+    assert [c.valor for c in presentes] == ["articulacao"]
+    assert presentes[0].codificador_tipo == "llm"
+    assert presentes[0].spans[0].documento_id == documentos[0]
+    assert repo.campanhas_pendentes_camada_c(conn) == []
     conn.close()
 
 

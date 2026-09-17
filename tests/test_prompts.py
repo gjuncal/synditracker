@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from synditracker.coding.codebook import contexto_camada_a_para_prompt, load_codebook
 from synditracker.llm.prompts import PromptError, renderizar
 from synditracker.settings import get_settings
 
@@ -23,14 +24,20 @@ def test_renderiza_tier1_triagem_real() -> None:
 
 def test_renderiza_tier2_extracao_real() -> None:
     settings = get_settings()
+    codebook = load_codebook(settings.codebook_path)
     saida = renderizar(
         settings.prompts_dir,
         "tier2_extracao.jinja",
-        {"idioma": "en", "titulo": None, "texto": "Amazon workers went on strike."},
+        {
+            **contexto_camada_a_para_prompt(codebook),
+            "idioma": "en", "titulo": None,
+            "texto": "Amazon workers went on strike.",
+        },
     )
     assert "tipo_repertorio" in saida
     assert "(sem título)" in saida  # titulo None cai no fallback do template
     assert "Amazon workers went on strike." in saida
+    assert "Não confundir com" in saida
 
 
 def test_prefixo_estavel_vem_antes_do_texto_variavel() -> None:

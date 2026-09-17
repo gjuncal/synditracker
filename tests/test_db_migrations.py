@@ -6,8 +6,9 @@ from pathlib import Path
 
 import pytest
 
+from synditracker.db import migrate
 from synditracker.db.connection import connect
-from synditracker.db.migrate import apply_migrations
+from synditracker.db.migrate import apply_migrations, criar_backup_verificado
 from synditracker.db.repo import table_counts
 
 
@@ -19,10 +20,14 @@ def test_init_aplica_todas_as_migracoes_em_ordem(tmp_path: Path) -> None:
     # 006 corrige v_cobertura_idioma (agrupa por documento.idioma, não fonte.idioma).
     # 007 abre o laço de aprendizado; 008 fixa baseline e verdade operacional;
     # 009 adiciona heartbeat e encadeamento de retries das runs; 010 cria o catálogo;
-    # 011 versiona rodada/item/julgamento de QA e o gate de calibração.
-    assert aplicadas == [1, 2, 3, 5, 6, 7, 8, 9, 10, 11]
+    # 011 versiona rodada/item/julgamento de QA e o gate de calibração;
+    # 012 consolida diagnóstico, métricas e reivindicação concorrente do Sorter;
+    # 013 implementa fila/orçamentos/auditoria do M4;
+    # 014 separa corpus e respostas de benchmark da produção (M5);
+    # 015 adiciona shadow; 016 torna avaliações B/C explícitas e auditáveis.
+    assert aplicadas == [1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     versoes = {row["versao"] for row in conn.execute("SELECT versao FROM schema_version")}
-    assert versoes == {1, 2, 3, 5, 6, 7, 8, 9, 10, 11}
+    assert versoes == {1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
     conn.close()
 
 
@@ -31,12 +36,101 @@ def test_codificacao_tem_coluna_subdimensao(migrated_conn: sqlite3.Connection) -
     assert "subdimensao" in colunas
 
 
+def test_migracao_016_registra_estado_e_avaliacao_sem_rotulo(
+    migrated_conn: sqlite3.Connection,
+) -> None:
+    colunas = {row["name"] for row in migrated_conn.execute("PRAGMA table_info(codificacao)")}
+    assert {"estado", "justificativa_modelo"} <= colunas
+    tabelas = {
+        row["name"]
+        for row in migrated_conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+    }
+    assert "avaliacao_pra" in tabelas
+
+
 def test_migracao_e_idempotente(tmp_path: Path) -> None:
     conn = connect(tmp_path / "novo.db")
     apply_migrations(conn)
     segunda_rodada = apply_migrations(conn)
     assert segunda_rodada == []
     conn.close()
+
+
+def test_upgrade_9_para_10_preserva_evento_e_cria_catalogo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn = connect(tmp_path / "schema-9.db")
+    arquivos = migrate._migration_files()
+    for versao, arquivo in arquivos:
+        if versao > 9:
+            continue
+        conn.executescript(arquivo.read_text(encoding="utf-8"))
+        conn.execute(
+            "INSERT INTO schema_version (versao, aplicado_em) VALUES (?, ?)",
+            (versao, "2026-01-01T00:00:00+00:00"),
+        )
+    conn.execute(
+        "INSERT INTO evento (tipo_repertorio, criado_em, criado_por) "
+        "VALUES ('greve_total', '2026-01-01T00:00:00+00:00', 'teste')"
+    )
+    monkeypatch.setattr(
+        migrate,
+        "_migration_files",
+        lambda: [(versao, arquivo) for versao, arquivo in arquivos if versao <= 10],
+    )
+
+    assert apply_migrations(conn) == [10]
+    assert conn.execute("SELECT COUNT(*) FROM v_evento_catalogo").fetchone()[0] == 1
+    assert conn.execute("SELECT MAX(versao) FROM schema_version").fetchone()[0] == 10
+    conn.close()
+
+
+def test_migracao_e_registro_de_versao_sao_atomicos(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pasta = tmp_path / "migrations"
+    pasta.mkdir()
+    (pasta / "001_falha.sql").write_text(
+        """CREATE TABLE schema_version (
+             versao INTEGER PRIMARY KEY, aplicado_em TEXT NOT NULL
+           ) STRICT;
+           CREATE TABLE nao_pode_sobrar (id INTEGER PRIMARY KEY) STRICT;
+           SELECT * FROM tabela_inexistente;""",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(migrate, "MIGRATIONS_DIR", pasta)
+    conn = connect(tmp_path / "falha.db")
+
+    with pytest.raises(sqlite3.OperationalError, match="tabela_inexistente"):
+        apply_migrations(conn)
+
+    tabelas = {
+        row["name"]
+        for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+    }
+    assert "schema_version" not in tabelas
+    assert "nao_pode_sobrar" not in tabelas
+    conn.close()
+
+
+def test_backup_sqlite_inclui_wal_e_e_verificado(tmp_path: Path) -> None:
+    origem = connect(tmp_path / "origem.db")
+    apply_migrations(origem)
+    origem.execute(
+        """INSERT INTO fonte (slug, url, publisher, idioma, tier, cadencia_h)
+           VALUES ('wal', 'https://exemplo.test', 'Exemplo', 'pt', 1, 24)"""
+    )
+    destino = tmp_path / "backup" / "copia.db"
+
+    verificacao = criar_backup_verificado(origem, destino)
+
+    copia = connect(destino)
+    assert copia.execute("SELECT COUNT(*) FROM fonte").fetchone()[0] == 1
+    assert copia.execute("SELECT MAX(versao) FROM schema_version").fetchone()[0] == 16
+    assert verificacao.integridade == "ok"
+    assert verificacao.tabelas_conferidas > 0
+    copia.close()
+    origem.close()
 
 
 def test_pragmas_ativos(migrated_conn: sqlite3.Connection) -> None:

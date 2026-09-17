@@ -8,10 +8,11 @@ from synditracker.coding.codebook import CodebookError, load_codebook
 from synditracker.settings import get_settings
 
 
-def test_carrega_codebook_real_v0_1_0() -> None:
+def test_carrega_codebook_real_v0_1_1() -> None:
     settings = get_settings()
     codebook = load_codebook(settings.codebook_path)
-    assert codebook.versao == "0.1.0"
+    assert codebook.versao == "0.1.1"
+    assert codebook.regras_desambiguacao
     assert codebook.granularidade_decidida is True, (
         "M0 fechou o bloqueio §10.1 em 2026-08-04 — granularidade híbrida"
     )

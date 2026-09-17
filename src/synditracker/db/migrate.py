@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -36,13 +37,54 @@ def pending_versions(conn: sqlite3.Connection) -> list[int]:
     return [version for version, _ in _migration_files() if version not in applied]
 
 
-def _backup(conn: sqlite3.Connection, path: Path) -> None:
+@dataclass(frozen=True)
+class BackupVerificado:
+    path: Path
+    integridade: str
+    tabelas_conferidas: int
+
+
+def _contagens_backup(conn: sqlite3.Connection) -> dict[str, int]:
+    tabelas = [
+        str(row["name"])
+        for row in conn.execute(
+            """SELECT name FROM sqlite_master
+               WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+                 AND name NOT LIKE '%_fts_%' AND name <> 'documento_fts'
+               ORDER BY name"""
+        )
+    ]
+    return {
+        tabela: int(
+            conn.execute(f'SELECT COUNT(*) FROM "{tabela.replace(chr(34), chr(34) * 2)}"')
+            .fetchone()[0]
+        )
+        for tabela in tabelas
+    }
+
+
+def criar_backup_verificado(conn: sqlite3.Connection, path: Path) -> BackupVerificado:
+    """Cria snapshot consistente inclusive em WAL e valida antes de anunciá-lo."""
+    if path.exists():
+        raise FileExistsError(f"backup já existe: {path}")
     path.parent.mkdir(parents=True, exist_ok=True)
     destino = sqlite3.connect(path)
+    destino.row_factory = sqlite3.Row
     try:
         conn.backup(destino)
+        integridade = str(destino.execute("PRAGMA integrity_check").fetchone()[0])
+        if integridade != "ok":
+            raise sqlite3.DatabaseError(f"backup falhou no integrity_check: {integridade}")
+        fk = destino.execute("PRAGMA foreign_key_check").fetchall()
+        if fk:
+            raise sqlite3.IntegrityError(f"backup contém {len(fk)} violação(ões) de FK")
+        origem = _contagens_backup(conn)
+        copia = _contagens_backup(destino)
+        if origem != copia:
+            raise sqlite3.DatabaseError("contagens do backup não conferem com a origem")
     finally:
         destino.close()
+    return BackupVerificado(path=path, integridade=integridade, tabelas_conferidas=len(origem))
 
 
 def apply_migrations(conn: sqlite3.Connection, *, backup_path: Path | None = None) -> list[int]:
@@ -50,16 +92,25 @@ def apply_migrations(conn: sqlite3.Connection, *, backup_path: Path | None = Non
     applied = _applied_versions(conn)
     pendentes = pending_versions(conn)
     if pendentes and backup_path is not None:
-        _backup(conn, backup_path)
+        criar_backup_verificado(conn, backup_path)
     newly_applied: list[int] = []
     for version, path in _migration_files():
         if version in applied:
             continue
         sql = path.read_text(encoding="utf-8")
-        conn.executescript(sql)
-        conn.execute(
-            "INSERT INTO schema_version (versao, aplicado_em) VALUES (?, ?)",
-            (version, datetime.now(UTC).isoformat()),
-        )
+        try:
+            # `executescript` em autocommit confirma a transação anterior antes de
+            # começar. Colocar BEGIN no próprio script mantém DDL e versão na mesma
+            # unidade; o INSERT parametrizado e o COMMIT continuam nessa transação.
+            conn.executescript(f"BEGIN IMMEDIATE;\n{sql}")
+            conn.execute(
+                "INSERT INTO schema_version (versao, aplicado_em) VALUES (?, ?)",
+                (version, datetime.now(UTC).isoformat()),
+            )
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
         newly_applied.append(version)
     return newly_applied
